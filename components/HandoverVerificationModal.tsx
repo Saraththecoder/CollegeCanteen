@@ -63,13 +63,16 @@ export const HandoverVerificationModal: React.FC<Props> = ({ order, onClose, onC
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fade-in">
-      <div className="bg-white dark:bg-zinc-900 text-black dark:text-white w-full max-w-sm p-6 border border-zinc-200 dark:border-zinc-800 shadow-2xl relative rounded-lg">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4 animate-fade-in">
+      <div className="bg-white dark:bg-zinc-900 text-black dark:text-white w-full sm:max-w-sm p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] border-t sm:border border-zinc-200 dark:border-zinc-800 shadow-2xl relative rounded-t-2xl sm:rounded-lg animate-slide-up-sheet">
+        <div className="sm:hidden flex justify-center pb-3">
+          <span className="w-10 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" aria-hidden="true" />
+        </div>
         <div className="flex justify-between items-center pb-4 border-b border-zinc-200 dark:border-zinc-800">
           <div className="flex items-center gap-1.5 text-xs font-mono uppercase font-bold tracking-wider text-emerald-700 dark:text-emerald-400">
             <ShieldCheck className="w-4 h-4" /> Counter Handover Verification
           </div>
-          <button onClick={onClose} className="min-w-[40px] min-h-[40px] flex items-center justify-center text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white">
+          <button onClick={onClose} className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -78,8 +81,8 @@ export const HandoverVerificationModal: React.FC<Props> = ({ order, onClose, onC
           <span className="text-[10px] font-mono uppercase tracking-widest text-zinc-500 block">
             Customer / Token
           </span>
-          <h3 className="text-xl font-bold font-serif">{order.customerName}</h3>
-          <p className="text-sm font-mono text-zinc-500 mt-0.5">
+          <h3 className="text-xl font-bold font-serif break-words">{order.customerName}</h3>
+          <p className="text-sm font-mono text-zinc-500 mt-0.5 tabular-nums">
             Token #{order.orderToken || order.id.slice(0, 4)} • {order.items.length} items
           </p>
         </div>
@@ -91,6 +94,7 @@ export const HandoverVerificationModal: React.FC<Props> = ({ order, onClose, onC
             </label>
             <input
               type="text"
+              inputMode="numeric"
               maxLength={4}
               autoFocus
               value={code}
@@ -113,7 +117,7 @@ export const HandoverVerificationModal: React.FC<Props> = ({ order, onClose, onC
             <button
               type="submit"
               disabled={code.length !== 4 || isSubmitting}
-              className="w-full py-3.5 bg-black dark:bg-white text-white dark:text-black font-bold uppercase tracking-wider text-xs rounded hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors disabled:opacity-40 flex items-center justify-center gap-1.5"
+              className="w-full min-h-[48px] py-3.5 bg-black dark:bg-white text-white dark:text-black font-bold uppercase tracking-wider text-xs rounded hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors disabled:opacity-40 flex items-center justify-center gap-1.5"
             >
               {isSubmitting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -128,7 +132,7 @@ export const HandoverVerificationModal: React.FC<Props> = ({ order, onClose, onC
               type="button"
               onClick={handleBypass}
               disabled={isSubmitting}
-              className="w-full text-center py-2 text-[10px] font-mono uppercase text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 transition-colors"
+              className="w-full min-h-[44px] text-center py-2 text-[11px] font-mono uppercase text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors"
             >
               Staff Bypass (Skip OTP Check)
             </button>

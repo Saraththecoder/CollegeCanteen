@@ -90,16 +90,16 @@ export const Home: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8 animate-pulse">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-8 animate-pulse">
         {[1, 2, 3, 4, 5, 6].map(i => (
-          <div key={i} className="h-96 bg-gray-200 dark:bg-gray-900 border border-gray-300 dark:border-gray-800"></div>
+          <div key={i} className="h-32 sm:h-80 bg-gray-200 dark:bg-gray-900 border border-gray-300 dark:border-gray-800 rounded-lg sm:rounded-none"></div>
         ))}
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 sm:space-y-10">
+    <div className="space-y-5 sm:space-y-10">
       {/* Header & Controls */}
       <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-5 sm:gap-8 border-b border-black dark:border-white pb-5 sm:pb-8 transition-colors duration-300">
         <div className="max-w-xl">
@@ -252,7 +252,7 @@ export const Home: React.FC = () => {
           ))}
         </div>
       ) : (
-        <div className="text-center py-32 border border-dashed border-gray-300 dark:border-gray-800">
+        <div className="text-center py-16 sm:py-32 px-4 border border-dashed border-gray-300 dark:border-gray-800">
             <>
               <p className="text-black dark:text-white font-serif text-2xl italic">No dishes found.</p>
               <p className="text-gray-500 mt-2 text-sm">Try adjusting your filters.</p>

@@ -493,8 +493,8 @@ export const Orders: React.FC = () => {
   const pastOrders = orders.filter(o => [OrderStatus.COMPLETED, OrderStatus.CANCELLED].includes(o.status));
 
   return (
-    <div className="max-w-4xl mx-auto space-y-12 sm:space-y-16">
-      <div className={selectedReceiptOrder ? 'space-y-12 sm:space-y-16 print:hidden' : 'space-y-12 sm:space-y-16'}>
+    <div className="max-w-4xl mx-auto space-y-8 sm:space-y-14">
+      <div className={selectedReceiptOrder ? 'space-y-8 sm:space-y-14 print:hidden' : 'space-y-8 sm:space-y-14'}>
         {/* LIVE STATUS CHANGE TOAST BANNER */}
         {statusAlert && (
           <div
@@ -672,20 +672,20 @@ export const Orders: React.FC = () => {
                       </div>
 
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div className="flex items-center justify-around sm:justify-start gap-6 sm:gap-8">
-                          <div>
+                        <div className="flex flex-wrap items-center justify-around sm:justify-start gap-4 sm:gap-8">
+                          <div className="min-w-0">
                             <span className={`text-[10px] uppercase font-mono tracking-widest block ${isPassBoosted ? 'text-zinc-600' : 'text-zinc-600 dark:text-zinc-400'}`}>
                               Kitchen Token
                             </span>
-                            <span className="text-3xl sm:text-4xl font-serif font-black tabular-nums">
+                            <span className="text-2xl sm:text-4xl font-serif font-black tabular-nums">
                               #{order.orderToken || order.id.slice(0, 4)}
                             </span>
                           </div>
-                          <div className={`border-l pl-6 sm:pl-8 ${isPassBoosted ? 'border-zinc-300' : 'border-emerald-700/25 dark:border-emerald-400/30'}`}>
+                          <div className={`border-l pl-4 sm:pl-8 min-w-0 ${isPassBoosted ? 'border-zinc-300' : 'border-emerald-700/25 dark:border-emerald-400/30'}`}>
                             <span className={`text-[10px] uppercase font-mono tracking-widest block ${isPassBoosted ? 'text-zinc-600' : 'text-zinc-600 dark:text-zinc-400'}`}>
                               Show Pickup OTP
                             </span>
-                            <span className="text-3xl sm:text-4xl font-mono font-black tracking-[0.22em] tabular-nums">
+                            <span className="text-2xl sm:text-4xl font-mono font-black tracking-[0.14em] sm:tracking-[0.22em] tabular-nums">
                               {order.pickupCode || '----'}
                             </span>
                           </div>
@@ -796,7 +796,7 @@ export const Orders: React.FC = () => {
           </div>
 
           {pastOrders.length === 0 && activeOrders.length === 0 ? (
-            <div className="text-center py-20 sm:py-24 px-4 border border-dashed border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/20">
+            <div className="text-center py-14 sm:py-24 px-4 border border-dashed border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/20">
               <Package className="w-10 h-10 text-gray-400 mx-auto mb-4" />
               <h3 className="text-lg font-serif font-bold text-black dark:text-white">No orders yet</h3>
               <p className="text-gray-500 mt-2 text-sm">Your order history will appear here.</p>
@@ -808,18 +808,18 @@ export const Orders: React.FC = () => {
                 const isRatingOpen = ratingOrderId === order.id;
 
                 return (
-                <div key={order.id} className="bg-white dark:bg-black border border-gray-200 dark:border-gray-800 p-4 sm:p-6 space-y-4 group hover:border-black dark:hover:border-gray-600 transition-all duration-300 hover:shadow-lg">
+                <div key={order.id} className="bg-white dark:bg-black border border-gray-200 dark:border-gray-800 p-4 sm:p-6 space-y-4 group hover:border-black dark:hover:border-gray-600 transition-all duration-300 hover:shadow-lg overflow-hidden">
                   <div className="flex flex-col md:flex-row justify-between md:items-center gap-4">
-                    <div className="flex flex-wrap items-center gap-3 sm:gap-5 w-full md:w-auto">
+                    <div className="flex flex-wrap items-center gap-3 sm:gap-5 w-full md:w-auto min-w-0">
                       <StatusBadge status={order.status} />
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="text-black dark:text-white font-serif font-bold text-base sm:text-lg tabular-nums">
                           {formatDate(order.scheduledTime)}
                         </div>
                         <div className="text-gray-500 dark:text-zinc-400 text-xs font-mono tabular-nums">
                           Token #{order.orderToken || order.id.slice(0, 4)} • {formatTime(order.scheduledTime)}
                         </div>
-                        <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1 truncate max-w-md">
+                        <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1 line-clamp-2 break-words">
                           {order.items.map(i => `${i.quantity}x ${i.name}`).join(', ')}
                         </p>
                         {order.cancellationReason && (

@@ -284,7 +284,7 @@ export const Checkout: React.FC = () => {
         )}
 
         {/* 3-Step Checkout Stepper */}
-        <nav aria-label="Checkout progress" className="flex items-center gap-2 sm:gap-3">
+        <nav aria-label="Checkout progress" className="flex items-center flex-wrap gap-1.5 sm:gap-3">
           {checkoutSteps.map((item, idx) => {
             const isCompleted = activeStepNumber > item.num;
             const isActive = activeStepNumber === item.num;
@@ -292,7 +292,7 @@ export const Checkout: React.FC = () => {
               <React.Fragment key={item.num}>
                 <div
                   aria-current={isActive ? 'step' : undefined}
-                  className="flex items-center gap-2 shrink-0"
+                  className="flex items-center gap-1.5 sm:gap-2 shrink-0"
                 >
                   <span
                     className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-mono font-bold transition-colors ${
@@ -319,7 +319,7 @@ export const Checkout: React.FC = () => {
                 </div>
                 {idx < checkoutSteps.length - 1 && (
                   <div
-                    className={`h-[1.5px] w-4 sm:w-8 transition-colors ${
+                    className={`h-[1.5px] w-3 sm:w-8 transition-colors ${
                       activeStepNumber > item.num
                         ? 'bg-emerald-600 dark:bg-emerald-400'
                         : 'bg-zinc-200 dark:bg-zinc-800'
@@ -333,14 +333,14 @@ export const Checkout: React.FC = () => {
         </nav>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-24 animate-fade-in relative">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-10 lg:gap-20 animate-fade-in relative">
         
         {/* LEFT COLUMN: Main Interaction Area */}
-        <div className="lg:col-span-7 space-y-12">
+        <div className="lg:col-span-7 space-y-8 sm:space-y-12">
           {step === 'slot' ? (
             <>
               <div>
-                <h2 className="text-3xl font-serif font-bold text-black dark:text-white mb-2">Checkout Details</h2>
+                <h2 className="text-2xl sm:text-3xl font-serif font-bold text-black dark:text-white mb-1.5 sm:mb-2">Checkout Details</h2>
                 <p className="text-gray-500 text-sm">Review your details and schedule a pickup.</p>
               </div>
               
@@ -446,7 +446,7 @@ export const Checkout: React.FC = () => {
                        </button>
                      </div>
                    </div>
-                   <div className={`grid grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-3 p-1 transition-colors rounded-sm ${fieldErrors.slot ? 'bg-red-50 dark:bg-red-900/10 border border-dashed border-red-500/50' : ''}`}>
+                   <div className={`grid grid-cols-2 min-[380px]:grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-3 p-1 transition-colors rounded-sm ${fieldErrors.slot ? 'bg-red-50 dark:bg-red-900/10 border border-dashed border-red-500/50' : ''}`}>
                      {slots.map((slot) => {
                        const slotIso = slot.toISOString();
                        const slotInfo = slotStatuses[slotIso];
@@ -502,26 +502,26 @@ export const Checkout: React.FC = () => {
             </>
           ) : (
             <>
-              <div className="mb-6">
-                 <h2 className="text-3xl font-serif font-bold text-black dark:text-white">Payment</h2>
-                 <p className="text-gray-500 mt-2">Pay securely via Razorpay or scan the canteen UPI QR code.</p>
+              <div className="mb-4 sm:mb-6">
+                 <h2 className="text-2xl sm:text-3xl font-serif font-bold text-black dark:text-white">Payment</h2>
+                 <p className="text-gray-500 mt-1.5 text-sm">Pay securely via Razorpay or scan the canteen UPI QR code.</p>
               </div>
 
               {/* Payment Method Selector */}
-              <div className="grid grid-cols-2 border border-gray-200 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-950 p-1 mb-6">
+              <div className="grid grid-cols-2 border border-gray-200 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-950 p-1 mb-5 sm:mb-6">
                 <button
                   type="button"
                   onClick={() => {
                     soundService.playTapPop();
                     setPaymentTab('razorpay');
                   }}
-                  className={`min-h-[44px] py-3 px-4 text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${
+                  className={`min-h-[44px] py-2.5 px-2 sm:px-4 text-[11px] sm:text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 sm:gap-2 transition-all whitespace-nowrap ${
                     paymentTab === 'razorpay'
                       ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
                       : 'text-gray-500 hover:text-black dark:hover:text-white'
                   }`}
                 >
-                  <CreditCard className="w-3.5 h-3.5" /> Razorpay (Online)
+                  <CreditCard className="w-3.5 h-3.5 shrink-0" /> Razorpay
                 </button>
                 <button
                   type="button"
@@ -529,13 +529,13 @@ export const Checkout: React.FC = () => {
                     soundService.playTapPop();
                     setPaymentTab('upi');
                   }}
-                  className={`min-h-[44px] py-3 px-4 text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${
+                  className={`min-h-[44px] py-2.5 px-2 sm:px-4 text-[11px] sm:text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 sm:gap-2 transition-all whitespace-nowrap ${
                     paymentTab === 'upi'
                       ? 'bg-black text-white dark:bg-white dark:text-black shadow-sm'
                       : 'text-gray-500 hover:text-black dark:hover:text-white'
                   }`}
                 >
-                  <QrCode className="w-3.5 h-3.5" /> Direct UPI QR
+                  <QrCode className="w-3.5 h-3.5 shrink-0" /> Direct UPI QR
                 </button>
               </div>
 
@@ -562,8 +562,8 @@ export const Checkout: React.FC = () => {
           )}
         </div>
 
-        {/* RIGHT COLUMN: Order Summary */}
-        <div className="lg:col-span-5 relative">
+        {/* RIGHT COLUMN: Order Summary (Desktop Only; mobile uses collapsible top summary) */}
+        <div className="hidden lg:block lg:col-span-5 relative">
           <div className="lg:sticky lg:top-24 bg-white dark:bg-black p-8 border border-gray-200 dark:border-white shadow-xl dark:shadow-none transition-colors duration-300">
             <h3 className="text-xl font-serif font-bold text-black dark:text-white mb-6 border-b border-gray-200 dark:border-white pb-4">Order Summary</h3>
             <ul className="space-y-4 mb-8">

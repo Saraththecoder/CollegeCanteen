@@ -54,11 +54,11 @@ export const UPIPayment: React.FC<UPIPaymentProps> = ({ amount, onSuccess, onCan
   };
 
   return (
-    <div className="animate-fade-in space-y-6">
+    <div className="animate-fade-in space-y-5 sm:space-y-6">
       
       {/* Real UPI QR Card */}
-      <div className="bg-white dark:bg-zinc-900 text-black dark:text-white p-8 border border-gray-200 dark:border-zinc-800 shadow-sm transition-colors duration-300">
-        <div className="flex items-center justify-between pb-6 border-b border-gray-100 dark:border-zinc-800 mb-6">
+      <div className="bg-white dark:bg-zinc-900 text-black dark:text-white p-4 sm:p-8 border border-gray-200 dark:border-zinc-800 shadow-sm transition-colors duration-300">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 sm:pb-6 border-b border-gray-100 dark:border-zinc-800 mb-5 sm:mb-6">
           <div>
             <span className="inline-flex items-center text-[10px] font-mono tracking-widest uppercase bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-2.5 py-1 rounded-sm mb-1">
               <ShieldCheck className="w-3 h-3 mr-1" /> Merchant UPI Payment
@@ -110,7 +110,7 @@ export const UPIPayment: React.FC<UPIPaymentProps> = ({ amount, onSuccess, onCan
       </div>
 
       {/* UTR Verification Form */}
-      <form onSubmit={handleUpiSubmit} className="bg-white dark:bg-black border border-gray-200 dark:border-zinc-800 p-6 space-y-4 shadow-sm">
+      <form onSubmit={handleUpiSubmit} className="bg-white dark:bg-black border border-gray-200 dark:border-zinc-800 p-4 sm:p-6 space-y-4 shadow-sm">
         <div>
           <h4 className="text-black dark:text-white font-serif font-bold text-base mb-1">Enter UPI Reference (UTR)</h4>
           <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -124,6 +124,7 @@ export const UPIPayment: React.FC<UPIPaymentProps> = ({ amount, onSuccess, onCan
           </label>
           <input 
             type="text" 
+            inputMode="numeric"
             maxLength={12}
             value={transactionId}
             onChange={(e) => {
@@ -138,19 +139,19 @@ export const UPIPayment: React.FC<UPIPaymentProps> = ({ amount, onSuccess, onCan
           {error && <p className="text-red-600 dark:text-red-400 text-xs mt-2 font-medium">{error}</p>}
         </div>
 
-        <div className="flex gap-4 pt-2">
+        <div className="flex flex-col-reverse sm:flex-row gap-3 sm:gap-4 pt-2">
           <button
             type="button"
             onClick={onCancel}
             disabled={isSubmitting}
-            className="flex-1 py-4 text-xs font-bold uppercase tracking-widest text-gray-500 hover:text-black dark:hover:text-white transition-colors border border-gray-200 dark:border-zinc-800 flex items-center justify-center gap-1.5"
+            className="w-full sm:flex-1 min-h-[48px] py-3.5 sm:py-4 text-xs font-bold uppercase tracking-widest text-gray-500 hover:text-black dark:hover:text-white transition-colors border border-gray-200 dark:border-zinc-800 flex items-center justify-center gap-1.5"
           >
             <ArrowLeft className="w-3.5 h-3.5" /> Back
           </button>
           <button
             type="submit"
             disabled={transactionId.length !== 12 || isSubmitting}
-            className="flex-1 bg-black dark:bg-white text-white dark:text-black py-4 text-xs font-bold uppercase tracking-widest hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors disabled:opacity-50 flex justify-center items-center gap-2 shadow-md"
+            className="w-full sm:flex-[2] min-h-[48px] bg-black dark:bg-white text-white dark:text-black py-3.5 sm:py-4 text-xs font-bold uppercase tracking-widest hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors disabled:opacity-50 flex justify-center items-center gap-2 shadow-md"
           >
             {isSubmitting ? (
               <>

@@ -38,13 +38,16 @@ export const OrderCancellationModal: React.FC<Props> = ({ order, onClose, onCanc
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-fade-in">
-      <div className="bg-white dark:bg-zinc-900 text-black dark:text-white w-full max-w-md p-6 border border-zinc-200 dark:border-zinc-800 shadow-2xl relative rounded-lg">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4 animate-fade-in">
+      <div className="bg-white dark:bg-zinc-900 text-black dark:text-white w-full sm:max-w-md p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] border-t sm:border border-zinc-200 dark:border-zinc-800 shadow-2xl relative rounded-t-2xl sm:rounded-lg animate-slide-up-sheet">
+        <div className="sm:hidden flex justify-center pb-3">
+          <span className="w-10 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" aria-hidden="true" />
+        </div>
         <div className="flex justify-between items-center pb-4 border-b border-zinc-200 dark:border-zinc-800">
           <div className="flex items-center gap-2 text-red-700 dark:text-red-400 font-bold uppercase text-xs tracking-wider">
             <AlertTriangle className="w-4 h-4" /> Cancel Order #{order.id.slice(0, 6)}
           </div>
-          <button onClick={onClose} className="min-w-[40px] min-h-[40px] flex items-center justify-center text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white">
+          <button onClick={onClose} className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -57,7 +60,7 @@ export const OrderCancellationModal: React.FC<Props> = ({ order, onClose, onCanc
             <select
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              className="w-full bg-zinc-50 dark:bg-black border border-zinc-300 dark:border-zinc-700 p-2.5 rounded text-black dark:text-white outline-none"
+              className="w-full min-h-[44px] bg-zinc-50 dark:bg-black border border-zinc-300 dark:border-zinc-700 p-3 rounded text-base sm:text-xs text-black dark:text-white outline-none"
             >
               <option value="Out of stock / ingredients">Out of stock / ingredients</option>
               <option value="Payment verification rejected (fake UTR)">Payment verification rejected (fake UTR)</option>
@@ -75,7 +78,7 @@ export const OrderCancellationModal: React.FC<Props> = ({ order, onClose, onCanc
                 value={customReason}
                 onChange={(e) => setCustomReason(e.target.value)}
                 required
-                className="w-full bg-zinc-50 dark:bg-black border border-zinc-300 dark:border-zinc-700 p-2.5 rounded text-black dark:text-white outline-none"
+                className="w-full bg-zinc-50 dark:bg-black border border-zinc-300 dark:border-zinc-700 p-3 rounded text-base sm:text-xs text-black dark:text-white outline-none"
               />
             </div>
           )}
@@ -84,26 +87,26 @@ export const OrderCancellationModal: React.FC<Props> = ({ order, onClose, onCanc
             <label className="block text-zinc-500 uppercase tracking-wider mb-2 font-bold">
               Refund Status
             </label>
-            <div className="flex gap-4">
-              <label className="flex items-center gap-1.5 cursor-pointer">
+            <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
+              <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
                 <input
                   type="radio"
                   name="refund"
                   value="PENDING"
                   checked={refundStatus === 'PENDING'}
                   onChange={() => setRefundStatus('PENDING')}
-                  className="accent-black dark:accent-white"
+                  className="accent-black dark:accent-white w-4 h-4"
                 />
                 <span>Refund Initiated</span>
               </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
+              <label className="flex items-center gap-2 cursor-pointer min-h-[36px]">
                 <input
                   type="radio"
                   name="refund"
                   value="NONE"
                   checked={refundStatus === 'NONE'}
                   onChange={() => setRefundStatus('NONE')}
-                  className="accent-black dark:accent-white"
+                  className="accent-black dark:accent-white w-4 h-4"
                 />
                 <span>No Refund (Payment Failed)</span>
               </label>
@@ -121,14 +124,14 @@ export const OrderCancellationModal: React.FC<Props> = ({ order, onClose, onCanc
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="flex-1 py-3 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-600 dark:text-zinc-400 font-bold uppercase tracking-wider"
+              className="flex-1 min-h-[48px] py-3 border border-zinc-300 dark:border-zinc-700 rounded text-zinc-600 dark:text-zinc-400 font-bold uppercase tracking-wider"
             >
               Back
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="flex-1 py-3 bg-red-600 hover:bg-red-700 text-white font-bold uppercase tracking-wider rounded flex items-center justify-center gap-1.5"
+              className="flex-1 min-h-[48px] py-3 bg-red-600 hover:bg-red-700 text-white font-bold uppercase tracking-wider rounded flex items-center justify-center gap-1.5"
             >
               {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Confirm Cancel'}
             </button>

@@ -140,7 +140,7 @@ export const Login: React.FC = () => {
     : displayError;
 
   return (
-    <div className="min-h-[70vh] flex items-center justify-center px-4 py-12">
+    <div className="min-h-[65dvh] flex items-center justify-center px-1 sm:px-4 py-4 sm:py-12">
       <SuccessScreen 
         isVisible={showSuccess} 
         message={activeTab === 'signup' ? "Welcome Aboard" : "Welcome Back"} 
@@ -148,7 +148,7 @@ export const Login: React.FC = () => {
         onComplete={onAnimationComplete}
       />
 
-      <div className="max-w-md w-full bg-white dark:bg-black p-6 sm:p-8 shadow-2xl border border-gray-100 dark:border-gray-800 transition-colors duration-300">
+      <div className="max-w-md w-full bg-white dark:bg-black p-5 sm:p-8 shadow-2xl border border-gray-100 dark:border-gray-800 transition-colors duration-300">
         
         <div className="text-center mb-6 sm:mb-8">
           <h1 className="text-3xl sm:text-4xl font-serif font-bold text-black dark:text-white mb-2">

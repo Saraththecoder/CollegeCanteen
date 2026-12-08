@@ -61,14 +61,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     user && isAdmin ? 'grid-cols-4' : user ? 'grid-cols-3' : 'grid-cols-3';
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-black text-black dark:text-white flex flex-col font-sans transition-colors duration-300">
+    <div className="min-h-[100dvh] bg-gray-50 dark:bg-black text-black dark:text-white flex flex-col font-sans transition-colors duration-300 overflow-x-clip">
       <header className="sticky top-0 z-40 bg-white/85 dark:bg-black/85 backdrop-blur-md border-b border-gray-200 dark:border-white/20 transition-colors duration-300">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-14 md:h-16 gap-4">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center h-14 md:h-16 gap-2 sm:gap-4">
             {/* Brand Title */}
-            <div className="flex-shrink-0 flex items-center">
-              <Link to={ROUTES.HOME} className="hover:opacity-85 transition-opacity flex items-center whitespace-nowrap">
-                <span className="font-serif font-black text-lg sm:text-2xl tracking-[0.14em] sm:tracking-[0.16em] text-black dark:text-white uppercase select-none whitespace-nowrap">
+            <div className="min-w-0 flex items-center">
+              <Link to={ROUTES.HOME} className="hover:opacity-85 transition-opacity flex items-center min-w-0">
+                <span className="font-serif font-black text-base sm:text-2xl tracking-[0.08em] sm:tracking-[0.16em] text-black dark:text-white uppercase select-none whitespace-nowrap truncate">
                   {APP_NAME}
                 </span>
               </Link>
@@ -92,7 +92,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </nav>
 
             {/* Actions */}
-            <div className="flex items-center space-x-1 sm:space-x-3 md:space-x-5 shrink-0">
+            <div className="flex items-center gap-0.5 sm:gap-2 md:gap-4 shrink-0">
               <button
                 type="button"
                 onClick={handleToggleHaptics}
@@ -195,7 +195,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         </div>
       )}
 
-      <main className={`flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 md:py-12 ${showMobileBottomDock || isCheckoutPage ? 'pb-24 md:pb-12' : ''}`}>
+      <main className={`flex-grow max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 md:py-12 ${showMobileBottomDock || isCheckoutPage ? 'pb-24 md:pb-12' : ''}`}>
         {showClosedScreen ? <StoreClosed /> : children}
       </main>
 
@@ -207,7 +207,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           aria-label="Mobile quick navigation"
           className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgba(0,0,0,0.08)] dark:shadow-[0_-8px_24px_rgba(0,0,0,0.5)]"
         >
-          <div className={`grid ${mobileGridCols} items-center h-[60px] px-2 gap-1`}>
+          <div className={`grid ${mobileGridCols} items-center h-[60px] px-1.5 sm:px-2 gap-1`}>
             <Link
               to={ROUTES.HOME}
               onClick={() => soundService.playTapPop()}
