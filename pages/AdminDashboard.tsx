@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useStore } from '../contexts/StoreContext';
 import { 
@@ -7,19 +7,25 @@ import {
   updateOrderStatus, 
   getAllMenuItemsAdmin,
   updateMenuItem,
+  updateMenuItemStock,
   addMenuItem,
   deleteMenuItem,
   getUnverifiedUsers,
-  verifyUserAccount
+  verifyUserAccount,
+  cleanupDuplicateMenuItems
 } from '../services/firestoreService';
 import { Order, OrderStatus, MenuItem, ProductCategory, UserProfile } from '../types';
 import { formatTime, formatPrice } from '../utils/formatters';
-import { Coffee, Copy, Check, Phone, Power, Loader2, Package, Plus, Trash2, Save, X, Edit2, TrendingUp, DollarSign, CreditCard, AlertCircle, UserCheck } from 'lucide-react';
-import { WelcomeToast } from '../components/WelcomeToast';
+import { soundService } from '../utils/sound';
+import { KitchenKOTModal } from '../components/KitchenKOTModal';
+import { HandoverVerificationModal } from '../components/HandoverVerificationModal';
+import { OrderCancellationModal } from '../components/OrderCancellationModal';
+import { Coffee, Copy, Check, Phone, Power, Loader2, Package, Plus, Trash2, Save, X, Edit2, TrendingUp, DollarSign, CreditCard, AlertCircle, UserCheck, Volume2, VolumeX, Printer, ShieldCheck, Sparkles } from 'lucide-react';
 import { SuccessScreen } from '../components/SuccessScreen';
+import { DishImage } from '../components/DishImage';
 
 export const AdminDashboard: React.FC = () => {
-  const { user, isAdmin } = useAuth();
+  const { isAdmin } = useAuth();
   const { isStoreOpen, setStoreOpen } = useStore();
   
   // View State
@@ -34,6 +40,18 @@ export const AdminDashboard: React.FC = () => {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMoreOrders, setHasMoreOrders] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Kitchen Modals & Audio Alert State
+  const [selectedKotOrder, setSelectedKotOrder] = useState<Order | null>(null);
+  const [verifyingOrder, setVerifyingOrder] = useState<Order | null>(null);
+  const [cancellingOrder, setCancellingOrder] = useState<Order | null>(null);
+  const [isSoundOn, setIsSoundOn] = useState<boolean>(soundService.isEnabled());
+  const prevOrdersCountRef = useRef<number>(0);
+  const isInitialLoadRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    return soundService.subscribe(setIsSoundOn);
+  }, []);
   
   // Store Toggle State
   const [isTogglingStore, setIsTogglingStore] = useState(false);
@@ -43,6 +61,11 @@ export const AdminDashboard: React.FC = () => {
   const [isInventoryLoading, setIsInventoryLoading] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editPrice, setEditPrice] = useState<string>('');
+  const [isCleaningDuplicates, setIsCleaningDuplicates] = useState(false);
+  const [cleanupMessage, setCleanupMessage] = useState<string | null>(null);
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmMismatchOrderId, setConfirmMismatchOrderId] = useState<string | null>(null);
   
   // Verification State
   const [unverifiedUsers, setUnverifiedUsers] = useState<UserProfile[]>([]);
@@ -60,6 +83,7 @@ export const AdminDashboard: React.FC = () => {
     isAvailable: boolean;
     isVegetarian: boolean;
     isSpicy: boolean;
+    stockCount: string;
   }>({
     name: '',
     description: '',
@@ -69,12 +93,46 @@ export const AdminDashboard: React.FC = () => {
     preparationTime: '10',
     isAvailable: true,
     isVegetarian: true,
-    isSpicy: false
+    isSpicy: false,
+    stockCount: ''
   });
+
+  const toggleSound = () => {
+    const next = !isSoundOn;
+    soundService.setEnabled(next);
+    setIsSoundOn(next);
+    if (next) {
+      soundService.playNewOrderChime();
+    }
+  };
+
+  const handleUpdateStock = async (itemId: string, newStock: number | null) => {
+    try {
+      await updateMenuItemStock(itemId, newStock);
+      setMenuItems(prev => prev.map(item => {
+        if (item.id === itemId) {
+          return {
+            ...item,
+            stockCount: newStock,
+            isAvailable: newStock === null ? true : newStock > 0
+          };
+        }
+        return item;
+      }));
+    } catch (err) {
+      console.error("Stock update error:", err);
+      setAdminError("Failed to update stock. Please try again.");
+    }
+  };
 
   useEffect(() => {
     if (!isAdmin) return;
     const unsubscribeOrders = subscribeToActiveOrders((data) => {
+      if (!isInitialLoadRef.current && data.length > prevOrdersCountRef.current) {
+        soundService.playNewOrderChime();
+      }
+      isInitialLoadRef.current = false;
+      prevOrdersCountRef.current = data.length;
       setActiveOrders(data);
     });
     
@@ -112,11 +170,36 @@ export const AdminDashboard: React.FC = () => {
     setIsInventoryLoading(true);
     try {
       const items = await getAllMenuItemsAdmin();
-      setMenuItems(items);
+      // In-memory deduplication by normalized name
+      const seen = new Set<string>();
+      const deduped: MenuItem[] = [];
+      for (const item of items) {
+        const norm = (item.name || '').trim().toLowerCase();
+        if (!seen.has(norm)) {
+          seen.add(norm);
+          deduped.push(item);
+        }
+      }
+      setMenuItems(deduped);
     } catch (e) {
       console.error("Failed to load inventory", e);
     } finally {
       setIsInventoryLoading(false);
+    }
+  };
+
+  const handleCleanDuplicates = async () => {
+    setIsCleaningDuplicates(true);
+    setCleanupMessage(null);
+    try {
+      const res = await cleanupDuplicateMenuItems();
+      setCleanupMessage(`Cleaned ${res.deletedCount} duplicate items. ${res.remainingCount} items active.`);
+      await loadInventory();
+      setTimeout(() => setCleanupMessage(null), 5000);
+    } catch (err: any) {
+      setAdminError("Deduplication error: " + (err.message || 'Failed'));
+    } finally {
+      setIsCleaningDuplicates(false);
     }
   };
 
@@ -141,7 +224,7 @@ export const AdminDashboard: React.FC = () => {
       await setStoreOpen(!isStoreOpen);
     } catch (error: any) {
       console.error("Failed to toggle store", error);
-      alert(`Error updating store status: ${error.message || 'Unknown error'}. Check your internet or permissions.`);
+      setAdminError(`Error updating store status: ${error.message || 'Unknown error'}. Check your internet or permissions.`);
     } finally {
       setIsTogglingStore(false);
     }
@@ -157,7 +240,7 @@ export const AdminDashboard: React.FC = () => {
       console.error("Failed to update item availability", e);
       // Revert on failure
       loadInventory();
-      alert("Failed to update item.");
+      setAdminError("Failed to update item availability.");
     }
   };
 
@@ -169,46 +252,57 @@ export const AdminDashboard: React.FC = () => {
   const savePriceEdit = async (id: string) => {
     const newPrice = parseFloat(editPrice);
     if (isNaN(newPrice) || newPrice <= 0) {
-      alert("Please enter a valid price");
+      setAdminError("Please enter a valid positive price.");
       return;
     }
     try {
       await updateMenuItem(id, { price: newPrice });
       setMenuItems(prev => prev.map(i => i.id === id ? { ...i, price: newPrice } : i));
       setEditingItemId(null);
+      setAdminError(null);
     } catch (e) {
-      alert("Failed to update price");
+      setAdminError("Failed to update price.");
     }
   };
 
   const handleDeleteItem = async (id: string) => {
-    if (!window.confirm("Are you sure you want to delete this item? This cannot be undone.")) return;
     try {
       await deleteMenuItem(id);
       setMenuItems(prev => prev.filter(i => i.id !== id));
+      setConfirmDeleteId(null);
     } catch (e) {
-      alert("Failed to delete item");
+      setAdminError("Failed to delete menu item.");
     }
   };
 
   const handleAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAdminError(null);
+
+    const trimmedUrl = newItem.imageUrl.trim();
+    if (trimmedUrl && !/^https?:\/\//i.test(trimmedUrl)) {
+      setAdminError("Image URL must start with http:// or https:// (or leave blank for automatic fallback).");
+      return;
+    }
+
     try {
+      const parsedStock = newItem.stockCount ? parseInt(newItem.stockCount, 10) : null;
       await addMenuItem({
-        name: newItem.name,
-        description: newItem.description,
+        name: newItem.name.trim(),
+        description: newItem.description.trim(),
         price: parseFloat(newItem.price),
         category: newItem.category,
-        imageUrl: newItem.imageUrl || 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c',
-        preparationTime: parseInt(newItem.preparationTime),
-        isAvailable: newItem.isAvailable,
+        imageUrl: trimmedUrl,
+        preparationTime: parseInt(newItem.preparationTime, 10) || 10,
+        isAvailable: parsedStock === null ? newItem.isAvailable : parsedStock > 0,
         isVegetarian: newItem.isVegetarian,
-        isSpicy: newItem.isSpicy
+        isSpicy: newItem.isSpicy,
+        stockCount: parsedStock
       });
       setShowSuccess(true);
       // Don't close immediately, wait for animation
     } catch (error: any) {
-      alert("Failed to add item: " + error.message);
+      setAdminError("Failed to add item: " + (error.message || 'Unknown error'));
     }
   };
 
@@ -218,7 +312,7 @@ export const AdminDashboard: React.FC = () => {
     setNewItem({
       name: '', description: '', price: '', category: ProductCategory.Snacks, 
       imageUrl: '', preparationTime: '10', isAvailable: true,
-      isVegetarian: true, isSpicy: false
+      isVegetarian: true, isSpicy: false, stockCount: ''
     });
     loadInventory();
   };
@@ -239,8 +333,6 @@ export const AdminDashboard: React.FC = () => {
 
   return (
     <div className="space-y-8 pb-20">
-      {user && <WelcomeToast name={user.displayName} />}
-      
       <SuccessScreen 
         isVisible={showSuccess} 
         message="Item Added" 
@@ -251,7 +343,7 @@ export const AdminDashboard: React.FC = () => {
       {/* HEADER AREA */}
       <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-6 border-b border-black dark:border-white pb-8 transition-colors duration-300">
         <div>
-           <h1 className="text-4xl font-serif font-bold text-black dark:text-white animate-fade-in">Command Center</h1>
+           <h1 className="text-4xl font-serif font-bold text-black dark:text-white animate-fade-in">Kitchen Dashboard</h1>
            <p className="text-gray-600 dark:text-gray-400 mt-2 text-sm">Manage orders, inventory, and store status.</p>
         </div>
         
@@ -280,14 +372,28 @@ export const AdminDashboard: React.FC = () => {
             )}
           </button>
 
+          {/* Kitchen Sound Alert Toggle */}
+          <button
+            onClick={toggleSound}
+            className={`flex items-center gap-2 px-5 py-3 text-sm font-mono uppercase tracking-wider border transition-all ${
+              isSoundOn 
+                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30' 
+                : 'border-zinc-300 dark:border-zinc-700 text-zinc-400 hover:text-black dark:hover:text-white'
+            }`}
+            title="Toggle Kitchen Order Chime"
+          >
+            {isSoundOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            {isSoundOn ? 'Chimes ON' : 'Muted'}
+          </button>
+
           {/* Store Controls */}
           <button 
             onClick={handleToggleStore}
             disabled={isTogglingStore}
             className={`flex items-center gap-3 px-6 py-3 text-sm font-bold uppercase tracking-widest border transition-all duration-300 ${
               isStoreOpen 
-                ? 'bg-green-500 text-white dark:text-black border-green-500 hover:bg-green-600 dark:hover:bg-green-400' 
-                : 'bg-red-700 text-white border-red-700 hover:bg-red-800'
+                ? 'bg-emerald-700 text-white border-emerald-700 hover:bg-emerald-800 dark:bg-emerald-500 dark:text-black dark:border-emerald-500 dark:hover:bg-emerald-400' 
+                : 'bg-red-700 text-white border-red-700 hover:bg-red-800 dark:bg-red-600 dark:border-red-600 dark:hover:bg-red-500'
             }`}
           >
             {isTogglingStore ? <Loader2 className="w-4 h-4 animate-spin" /> : <Power className="w-4 h-4" />}
@@ -295,6 +401,18 @@ export const AdminDashboard: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {adminError && (
+        <div className="p-4 bg-red-50 dark:bg-red-950/50 border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-mono rounded flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{adminError}</span>
+          </div>
+          <button type="button" onClick={() => setAdminError(null)} aria-label="Dismiss error" className="p-1 hover:opacity-70">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* --- STATISTICS SECTION --- */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 animate-fade-in">
@@ -311,9 +429,9 @@ export const AdminDashboard: React.FC = () => {
         <div className="bg-white dark:bg-black border border-gray-200 dark:border-gray-800 p-6 flex items-start justify-between group hover:border-black dark:hover:border-white transition-colors">
            <div>
               <h3 className="text-xs font-bold uppercase tracking-widest text-gray-500 group-hover:text-black dark:group-hover:text-white transition-colors">Pending Verification</h3>
-              <p className="text-3xl font-serif font-bold text-gray-400 dark:text-gray-500 mt-2">{formatPrice(pendingRevenue)}</p>
+              <p className="text-3xl font-serif font-bold text-gray-700 dark:text-zinc-300 mt-2 tabular-nums">{formatPrice(pendingRevenue)}</p>
            </div>
-           <div className="p-3 bg-gray-50 dark:bg-gray-900 text-gray-400 dark:text-gray-500 rounded-full">
+           <div className="p-3 bg-gray-50 dark:bg-gray-900 text-gray-500 dark:text-gray-400 rounded-full">
               <CreditCard className="w-5 h-5" />
            </div>
         </div>
@@ -333,16 +451,39 @@ export const AdminDashboard: React.FC = () => {
       {currentView === 'inventory' && (
         <div className="animate-fade-in space-y-8">
           
-          {/* Add Item Button */}
-          {!isAddingItem ? (
-            <button 
-              onClick={() => setIsAddingItem(true)}
-              className="w-full border border-dashed border-gray-300 dark:border-gray-700 p-8 text-gray-500 hover:text-black dark:hover:text-white hover:border-black dark:hover:border-white transition-colors flex flex-col items-center justify-center gap-2"
+          {cleanupMessage && (
+            <div className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-mono rounded flex items-center justify-between">
+              <span>{cleanupMessage}</span>
+              <button type="button" onClick={() => setCleanupMessage(null)}><X className="w-4 h-4" /></button>
+            </div>
+          )}
+
+          {/* Action Bar */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {!isAddingItem ? (
+              <button 
+                onClick={() => setIsAddingItem(true)}
+                className="border border-dashed border-gray-300 dark:border-gray-700 p-6 text-gray-500 hover:text-black dark:hover:text-white hover:border-black dark:hover:border-white transition-colors flex items-center justify-center gap-2"
+              >
+                <Plus className="w-5 h-5" />
+                <span className="text-xs font-bold uppercase tracking-widest">Add New Menu Item</span>
+              </button>
+            ) : null}
+
+            <button
+              onClick={handleCleanDuplicates}
+              disabled={isCleaningDuplicates}
+              className="border border-gray-300 dark:border-gray-800 p-6 text-zinc-600 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:border-black dark:hover:border-white transition-colors flex items-center justify-center gap-2 bg-gray-50 dark:bg-zinc-950/50"
+              title="Scans menu inventory to remove duplicate entries"
             >
-              <Plus className="w-8 h-8" />
-              <span className="text-sm font-bold uppercase tracking-widest">Add New Menu Item</span>
+              {isCleaningDuplicates ? <Loader2 className="w-5 h-5 animate-spin" /> : <Sparkles className="w-5 h-5 text-amber-500" />}
+              <span className="text-xs font-bold uppercase tracking-widest">
+                {isCleaningDuplicates ? 'Cleaning Duplicates...' : 'Clean Duplicate Items'}
+              </span>
             </button>
-          ) : (
+          </div>
+
+          {isAddingItem && (
              <form onSubmit={handleAddItem} className="bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-8 space-y-6 shadow-sm">
                 <div className="flex justify-between items-center mb-2">
                   <h3 className="text-black dark:text-white font-bold uppercase tracking-widest text-lg">Add New Item</h3>
@@ -353,7 +494,7 @@ export const AdminDashboard: React.FC = () => {
                      <label className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 block font-bold">Item Name</label>
                      <input 
                         required 
-                        placeholder="e.g. Chicken Caesar Salad" 
+                        placeholder="e.g. Masala Dosa" 
                         value={newItem.name} 
                         onChange={e => setNewItem({...newItem, name: e.target.value})}
                         className="w-full bg-white dark:bg-black border border-gray-300 dark:border-gray-700 p-4 text-black dark:text-white outline-none focus:border-black dark:focus:border-white transition-colors" 
@@ -375,6 +516,11 @@ export const AdminDashboard: React.FC = () => {
                    <div>
                       <label className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 block font-bold">Prep Time (min)</label>
                       <input type="number" placeholder="10" value={newItem.preparationTime} onChange={e => setNewItem({...newItem, preparationTime: e.target.value})} className="w-full bg-white dark:bg-black border border-gray-300 dark:border-gray-700 p-4 text-black dark:text-white outline-none focus:border-black dark:focus:border-white transition-colors" />
+                   </div>
+                   
+                   <div>
+                      <label className="text-[10px] text-gray-500 uppercase tracking-widest mb-2 block font-bold">Stock Count (Blank for Unlimited)</label>
+                      <input type="number" min="0" placeholder="e.g. 25" value={newItem.stockCount} onChange={e => setNewItem({...newItem, stockCount: e.target.value})} className="w-full bg-white dark:bg-black border border-gray-300 dark:border-gray-700 p-4 text-black dark:text-white outline-none focus:border-black dark:focus:border-white transition-colors font-mono" />
                    </div>
                    
                    {/* New Dietary Flags */}
@@ -430,19 +576,19 @@ export const AdminDashboard: React.FC = () => {
           ) : (
             <div className="grid grid-cols-1 gap-4">
               {menuItems.map(item => (
-                <div key={item.id} className={`flex flex-col md:flex-row items-center gap-6 p-6 bg-white dark:bg-black border transition-colors duration-300 ${item.isAvailable ? 'border-gray-200 dark:border-gray-800' : 'border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-900/10'}`}>
-                  <div className="w-20 h-20 bg-gray-100 dark:bg-gray-900 flex-shrink-0 relative group border border-gray-200 dark:border-gray-800">
-                    <img src={item.imageUrl} alt={item.name} className="w-full h-full object-cover" />
+                <div key={item.id} className={`flex flex-col md:flex-row items-center gap-6 p-6 border transition-colors duration-300 ${item.isAvailable ? 'bg-white dark:bg-black border-gray-200 dark:border-gray-800' : 'border-red-200 dark:border-red-900/50 bg-red-50/70 dark:bg-red-950/20'}`}>
+                  <div className="w-20 h-20 bg-gray-100 dark:bg-gray-900 flex-shrink-0 relative group border border-gray-200 dark:border-gray-800 overflow-hidden">
+                    <DishImage src={item.imageUrl} alt={item.name} className="w-full h-full object-cover" />
                   </div>
                   
                   <div className="flex-grow text-center md:text-left">
                     <h3 className="text-xl font-serif font-bold text-black dark:text-white">{item.name}</h3>
                     <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 mt-2">
-                       <span className="text-xs text-gray-500 uppercase tracking-wider px-2 py-1 bg-gray-100 dark:bg-gray-900">{item.category}</span>
+                       <span className="text-xs text-gray-600 dark:text-gray-300 uppercase tracking-wider px-2 py-1 bg-gray-100 dark:bg-gray-900">{item.category}</span>
                        
                        {/* Tags */}
                        {item.isVegetarian !== undefined && (
-                         <span className={`flex items-center text-xs font-bold uppercase px-2 py-0.5 border ${item.isVegetarian ? 'text-green-600 border-green-200 bg-green-50' : 'text-red-600 border-red-200 bg-red-50'}`}>
+                         <span className={`flex items-center text-xs font-bold uppercase px-2 py-0.5 border ${item.isVegetarian ? 'text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60' : 'text-red-700 dark:text-red-300 border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/60'}`}>
                            {item.isVegetarian ? 'Veg' : 'Non-Veg'}
                          </span>
                        )}
@@ -460,19 +606,59 @@ export const AdminDashboard: React.FC = () => {
                           className="w-20 bg-gray-50 dark:bg-gray-900 border border-black dark:border-white p-2 text-black dark:text-white text-sm outline-none"
                           autoFocus
                         />
-                        <button onClick={() => savePriceEdit(item.id)} className="p-2 text-green-600 hover:text-green-500"><Save className="w-4 h-4" /></button>
-                        <button onClick={() => setEditingItemId(null)} className="p-2 text-red-600 hover:text-red-500"><X className="w-4 h-4" /></button>
+                        <button onClick={() => savePriceEdit(item.id)} className="p-2 text-emerald-600 dark:text-emerald-400 hover:opacity-80"><Save className="w-4 h-4" /></button>
+                        <button onClick={() => setEditingItemId(null)} className="p-2 text-red-600 dark:text-red-400 hover:opacity-80"><X className="w-4 h-4" /></button>
                       </div>
                     ) : (
                       <div className="flex items-center gap-2 group">
-                        <span className="font-mono text-black dark:text-white font-medium">{formatPrice(item.price)}</span>
-                        <button onClick={() => startEditing(item)} className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-black dark:hover:text-white transition-opacity"><Edit2 className="w-3 h-3" /></button>
+                        <span className="font-mono text-black dark:text-white font-medium tabular-nums">{formatPrice(item.price)}</span>
+                        <button onClick={() => startEditing(item)} className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-gray-500 hover:text-black dark:hover:text-white transition-opacity p-1" aria-label={`Edit price for ${item.name}`}><Edit2 className="w-3.5 h-3.5" /></button>
                       </div>
                     )}
                   </div>
 
+                  {/* Stock Quantity Controls */}
+                  <div className="flex flex-col items-center md:items-start text-xs font-mono">
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <span className="text-[10px] text-zinc-500 dark:text-zinc-400 uppercase">Stock:</span>
+                      <span className="font-bold text-black dark:text-white tabular-nums">
+                        {item.stockCount !== undefined && item.stockCount !== null ? item.stockCount : '∞ Unlimited'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => handleUpdateStock(item.id, (item.stockCount || 0) + 5)}
+                        className="text-[10px] px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-black dark:text-white rounded border border-zinc-200 dark:border-zinc-700"
+                        title="Add 5 portions"
+                      >
+                        +5
+                      </button>
+                      <button
+                        onClick={() => handleUpdateStock(item.id, (item.stockCount || 0) + 10)}
+                        className="text-[10px] px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-black dark:text-white rounded border border-zinc-200 dark:border-zinc-700"
+                        title="Add 10 portions"
+                      >
+                        +10
+                      </button>
+                      <button
+                        onClick={() => handleUpdateStock(item.id, 0)}
+                        className="text-[10px] px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-red-100 dark:hover:bg-red-950/60 text-black dark:text-white hover:text-red-700 dark:hover:text-red-300 rounded border border-zinc-200 dark:border-zinc-700"
+                        title="Set 0 (Sold out)"
+                      >
+                        0
+                      </button>
+                      <button
+                        onClick={() => handleUpdateStock(item.id, null)}
+                        className="text-[10px] px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-black dark:text-white rounded border border-zinc-200 dark:border-zinc-700"
+                        title="Set to Unlimited"
+                      >
+                        ∞
+                      </button>
+                    </div>
+                  </div>
+
                   {/* Controls */}
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-3">
                     <button 
                       onClick={() => handleToggleAvailability(item)}
                       className={`px-4 py-2 text-xs font-bold uppercase tracking-widest min-w-[100px] transition-colors ${item.isAvailable ? 'bg-black dark:bg-white text-white dark:text-black hover:bg-gray-800 dark:hover:bg-gray-200' : 'bg-red-600 text-white hover:bg-red-500'}`}
@@ -480,13 +666,33 @@ export const AdminDashboard: React.FC = () => {
                       {item.isAvailable ? 'In Stock' : 'Sold Out'}
                     </button>
                     
-                    <button 
-                      onClick={() => handleDeleteItem(item.id)}
-                      className="p-2 text-gray-400 hover:text-red-600 transition-colors"
-                      title="Delete Item"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {confirmDeleteId === item.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteItem(item.id)}
+                          className="px-2.5 py-2 text-[10px] font-bold uppercase tracking-wider bg-red-600 text-white hover:bg-red-700 rounded-sm"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2.5 py-2 text-[10px] font-bold uppercase tracking-wider border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 rounded-sm"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button 
+                        onClick={() => setConfirmDeleteId(item.id)}
+                        className="p-2 text-gray-400 hover:text-red-600 transition-colors"
+                        title="Delete Item"
+                        aria-label={`Delete ${item.name}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -554,33 +760,54 @@ export const AdminDashboard: React.FC = () => {
               }
 
               return (
-              <div key={order.id} className={`bg-white dark:bg-black border p-6 transition-all duration-500 animate-fade-in relative ${order.status === OrderStatus.READY ? 'border-black dark:border-white ring-1 ring-black dark:ring-white shadow-xl' : 'border-gray-200 dark:border-gray-800'}`}>
+              <div key={order.id} className={`bg-white dark:bg-black border overflow-hidden flex flex-col transition-all duration-300 animate-fade-in ${order.status === OrderStatus.READY ? 'border-emerald-700 dark:border-emerald-400 ring-1 ring-emerald-700 dark:ring-emerald-400 shadow-xl' : 'border-gray-200 dark:border-gray-800'}`}>
                 {order.status === OrderStatus.READY && (
-                    <div className="absolute top-0 left-0 right-0 bg-black dark:bg-white text-white dark:text-black text-xs font-bold text-center py-1 uppercase tracking-widest animate-pop">Ready for Pickup</div>
+                  <div className="bg-emerald-700 dark:bg-emerald-500 text-white dark:text-black text-xs font-bold text-center py-1.5 uppercase tracking-widest">
+                    Ready for Pickup
+                  </div>
                 )}
-                
-                <div className={`flex justify-between items-start mb-4 ${order.status === OrderStatus.READY ? 'mt-4' : ''}`}>
-                  <div>
-                    <h3 className="font-bold text-xl text-black dark:text-white">{order.customerName || order.userEmail.split('@')[0]}</h3>
-                    <div className="flex items-center gap-2 mt-1">
-                      <span className="font-mono text-xs text-gray-500">#{order.id.slice(0, 6)}</span>
+                <div className="p-6 flex-1 flex flex-col">
+                <div className="flex justify-between items-start gap-3 mb-4">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                      <span className="bg-black text-white dark:bg-white dark:text-black font-serif font-black px-2.5 py-0.5 text-xs rounded">
+                        TOKEN #{order.orderToken || order.id.slice(0, 4)}
+                      </span>
+                      {order.pickupCode && (
+                        <span className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
+                          OTP: {order.pickupCode}
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="font-bold text-xl text-black dark:text-white break-words">{order.customerName || order.userEmail.split('@')[0]}</h3>
+                    <div className="flex flex-wrap items-center gap-2 mt-1">
+                      <span className="font-mono text-xs text-gray-500 dark:text-zinc-400">#{order.id.slice(0, 6)}</span>
                       {order.customerMobile && (
-                        <a href={`tel:${order.customerMobile}`} className="flex items-center text-xs text-gray-400 hover:text-black dark:hover:text-white">
+                        <a href={`tel:${order.customerMobile}`} className="flex items-center text-xs text-gray-600 dark:text-zinc-400 hover:text-black dark:hover:text-white">
                           <Phone className="w-3 h-3 mr-1" /> {order.customerMobile}
                         </a>
                       )}
                     </div>
                   </div>
-                  <div className="text-right">
-                    <p className="text-2xl font-mono font-medium text-black dark:text-white">{formatTime(order.scheduledTime)}</p>
-                    <p className={`text-xs font-mono mt-1 ${isMismatch ? 'text-red-500 font-bold' : 'text-gray-400'}`}>{formatPrice(order.totalAmount)}</p>
+                  <div className="text-right shrink-0">
+                    <p className="text-2xl font-mono font-medium text-black dark:text-white tabular-nums">{formatTime(order.scheduledTime)}</p>
+                    <p className={`text-xs font-mono mt-1 tabular-nums ${isMismatch ? 'text-red-600 dark:text-red-400 font-bold' : 'text-gray-600 dark:text-zinc-400'}`}>{formatPrice(order.totalAmount)}</p>
+                    
+                    {/* Print KOT Button */}
+                    <button
+                      onClick={() => setSelectedKotOrder(order)}
+                      className="mt-2 inline-flex items-center gap-1 text-[10px] font-mono uppercase bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200 hover:bg-black hover:text-white dark:hover:bg-white dark:hover:text-black px-2.5 py-1.5 rounded transition-colors"
+                      title="Print Kitchen Order Ticket"
+                    >
+                      <Printer className="w-3 h-3" /> Print KOT
+                    </button>
                   </div>
                 </div>
 
                 {isMismatch && (
                   <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-900 p-3 mb-4 flex flex-col">
                     <span className="text-red-600 dark:text-red-400 text-xs font-bold uppercase tracking-wider flex items-center">
-                      <AlertCircle className="w-4 h-4 mr-1" /> ⚠️ Price Mismatch
+                      <AlertCircle className="w-4 h-4 mr-1" /> Price Mismatch
                     </span>
                     <span className="text-red-600 dark:text-red-400 text-xs mt-1">
                       Customer total: {formatPrice(order.totalAmount)} <br/>
@@ -592,7 +819,16 @@ export const AdminDashboard: React.FC = () => {
                 {/* Transaction ID Display */}
                 <div className="bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-2 mb-4 flex items-center justify-between">
                   <div>
-                    <span className="block text-[10px] text-gray-500 uppercase tracking-wider">Transaction ID</span>
+                    <div className="flex items-center gap-2">
+                      <span className="block text-[10px] text-gray-500 uppercase tracking-wider">
+                        {order.paymentMethod === 'RAZORPAY' ? 'Razorpay Payment ID' : 'Transaction ID'}
+                      </span>
+                      {order.paymentVerified && (
+                        <span className="text-[9px] font-mono uppercase bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 border border-emerald-300 dark:border-emerald-800">
+                          Signature Verified
+                        </span>
+                      )}
+                    </div>
                     <span className="text-xs font-mono text-black dark:text-white">{order.transactionId || 'N/A'}</span>
                   </div>
                   {order.transactionId && (
@@ -612,27 +848,63 @@ export const AdminDashboard: React.FC = () => {
                       <span className="font-medium text-gray-600 dark:text-gray-300"><span className="font-mono text-gray-400 dark:text-gray-500 mr-2">{item.quantity}x</span> {item.name}</span>
                     </div>
                   ))}
+                  {order.cookingNote && (
+                    <div className="mt-3 p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs font-mono text-amber-900 dark:text-amber-200 break-words">
+                      NOTE: {order.cookingNote}
+                    </div>
+                  )}
+                  {order.rating && (
+                    <div className="mt-2 text-xs font-mono text-zinc-600 dark:text-zinc-300">
+                      Customer Rating: {order.rating}/5 {order.feedbackNote ? `— "${order.feedbackNote}"` : ''}
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   {order.status === OrderStatus.PENDING && (
-                    <button 
-                      onClick={() => {
-                        if (isMismatch) {
-                          if (!window.confirm(`Warning: Price mismatch detected (Actual: ${formatPrice(recomputedTotal)}, Paid: ${formatPrice(order.totalAmount)}). Are you sure you want to verify and accept this order?`)) {
+                    isMismatch && confirmMismatchOrderId === order.id ? (
+                      <div className="col-span-2 p-3 bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 space-y-2">
+                        <p className="text-[11px] font-mono text-red-700 dark:text-red-300">
+                          Confirm accepting mismatched amount ({formatPrice(order.totalAmount)} vs {formatPrice(recomputedTotal)})?
+                        </p>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmMismatchOrderId(null);
+                              handleStatusUpdate(order.id, OrderStatus.CONFIRMED);
+                            }}
+                            className="flex-1 py-2 bg-red-600 text-white text-xs font-bold uppercase tracking-wider hover:bg-red-700"
+                          >
+                            Accept Anyway
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmMismatchOrderId(null)}
+                            className="flex-1 py-2 border border-zinc-300 dark:border-zinc-700 text-xs font-bold uppercase tracking-wider text-zinc-700 dark:text-zinc-300"
+                          >
+                            Back
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button 
+                        onClick={() => {
+                          if (isMismatch) {
+                            setConfirmMismatchOrderId(order.id);
                             return;
                           }
-                        }
-                        handleStatusUpdate(order.id, OrderStatus.CONFIRMED);
-                      }}
-                      className={`col-span-2 flex items-center justify-center gap-2 py-3 text-xs font-bold uppercase tracking-widest transition-colors duration-200 ${
-                        isMismatch 
-                          ? 'bg-red-600 text-white hover:bg-red-700' 
-                          : 'bg-black dark:bg-white text-white dark:text-black hover:bg-gray-800 dark:hover:bg-gray-200'
-                      }`}
-                    >
-                      Verify & Accept
-                    </button>
+                          handleStatusUpdate(order.id, OrderStatus.CONFIRMED);
+                        }}
+                        className={`col-span-2 flex items-center justify-center gap-2 py-3 text-xs font-bold uppercase tracking-widest transition-colors duration-200 ${
+                          isMismatch 
+                            ? 'bg-red-600 text-white hover:bg-red-700' 
+                            : 'bg-black dark:bg-white text-white dark:text-black hover:bg-gray-800 dark:hover:bg-gray-200'
+                        }`}
+                      >
+                        Verify & Accept
+                      </button>
+                    )
                   )}
                   {order.status === OrderStatus.CONFIRMED && (
                     <button 
@@ -652,21 +924,22 @@ export const AdminDashboard: React.FC = () => {
                   )}
                   {order.status === OrderStatus.READY && (
                     <button 
-                      onClick={() => handleStatusUpdate(order.id, OrderStatus.COMPLETED)}
-                      className="col-span-2 flex items-center justify-center gap-2 border border-gray-300 dark:border-gray-700 text-gray-500 dark:text-gray-400 py-3 text-xs font-bold uppercase tracking-widest hover:border-black dark:hover:border-white hover:text-black dark:hover:text-white transition-colors duration-200"
+                      onClick={() => setVerifyingOrder(order)}
+                      className="col-span-2 flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white py-3 text-xs font-bold uppercase tracking-widest transition-colors duration-200 shadow-md"
                     >
-                      Archive
+                      <ShieldCheck className="w-4 h-4" /> Handover (Verify OTP)
                     </button>
                   )}
                   
                   {(order.status === OrderStatus.PENDING || order.status === OrderStatus.CONFIRMED || order.status === OrderStatus.PREPARING) && (
                     <button 
-                      onClick={() => handleStatusUpdate(order.id, OrderStatus.CANCELLED)}
-                      className="col-span-2 text-center text-xs text-gray-500 hover:text-red-600 dark:hover:text-red-500 hover:underline mt-1 transition-colors duration-200"
+                      onClick={() => setCancellingOrder(order)}
+                      className="col-span-2 text-center text-xs text-gray-600 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 hover:underline mt-1 transition-colors duration-200"
                     >
                       Reject / Cancel
                     </button>
                   )}
+                </div>
                 </div>
               </div>
               );
@@ -715,9 +988,10 @@ export const AdminDashboard: React.FC = () => {
                   onClick={async () => {
                     try {
                       await verifyUserAccount(u.uid);
+                      setUnverifiedUsers(prev => prev.filter(userRow => userRow.uid !== u.uid));
                     } catch (e) {
                       console.error("Failed to verify user", e);
-                      alert("Verification failed. Please check permissions.");
+                      setAdminError("Verification failed. Please check permissions.");
                     }
                   }}
                   className="mt-6 w-full flex items-center justify-center gap-2 bg-black dark:bg-white text-white dark:text-black py-3 text-xs font-bold uppercase tracking-widest hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors duration-200"
@@ -729,6 +1003,33 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* --- PRODUCTION KITCHEN MODALS --- */}
+      <KitchenKOTModal 
+        order={selectedKotOrder} 
+        onClose={() => setSelectedKotOrder(null)} 
+      />
+
+      <HandoverVerificationModal 
+        order={verifyingOrder} 
+        onClose={() => setVerifyingOrder(null)} 
+        onCompleted={() => {
+          // Refresh active orders list
+          if (verifyingOrder) {
+            setActiveOrders(prev => prev.filter(o => o.id !== verifyingOrder.id));
+          }
+        }} 
+      />
+
+      <OrderCancellationModal 
+        order={cancellingOrder} 
+        onClose={() => setCancellingOrder(null)} 
+        onCancelled={() => {
+          if (cancellingOrder) {
+            setActiveOrders(prev => prev.filter(o => o.id !== cancellingOrder.id));
+          }
+        }} 
+      />
     </div>
   );
 };

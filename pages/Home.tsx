@@ -1,10 +1,11 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { MenuItem, ProductCategory } from '../types';
-import { getMenuItems, seedMenu, MOCK_MENU_ITEMS, getUserFavorites } from '../services/firestoreService';
+import { getMenuItems, AITS_CANTEEN_DEFAULT_ITEMS, getUserFavorites } from '../services/firestoreService';
 import { MenuItemCard } from '../components/MenuItemCard';
-import { Search, Heart, Leaf } from 'lucide-react';
+import { DishQuickViewModal } from '../components/DishQuickViewModal';
+import { Search, Heart, Leaf, Clock, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { WelcomeToast } from '../components/WelcomeToast';
+import { soundService } from '../utils/sound';
 
 export const Home: React.FC = () => {
   const { user } = useAuth();
@@ -13,34 +14,24 @@ export const Home: React.FC = () => {
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   
-  // New Filter States
+  // New Filter & Sort States
   const [showVegOnly, setShowVegOnly] = useState(false);
+  const [showQuickPrepOnly, setShowQuickPrepOnly] = useState(false);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
+  const [sortBy, setSortBy] = useState<'default' | 'price-asc' | 'price-desc' | 'prep-asc'>('default');
   const [userFavorites, setUserFavorites] = useState<Set<string>>(new Set());
+  const [selectedDish, setSelectedDish] = useState<MenuItem | null>(null);
   
   const isInitialized = useRef(false);
 
   const fetchMenu = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      let data = await getMenuItems(forceRefresh);
-      
-      if (data.length === 0) {
-        if (user) {
-          try {
-            await seedMenu();
-            data = await getMenuItems(forceRefresh);
-          } catch (e) {
-            data = MOCK_MENU_ITEMS;
-          }
-        } else {
-           data = MOCK_MENU_ITEMS;
-        }
-      }
-      
-      setItems(data);
+      const data = await getMenuItems(forceRefresh);
+      setItems(data && data.length > 0 ? data : AITS_CANTEEN_DEFAULT_ITEMS);
     } catch (err) {
       console.error("Unexpected error in Home", err);
+      setItems(AITS_CANTEEN_DEFAULT_ITEMS);
     } finally {
       setLoading(false);
     }
@@ -76,19 +67,24 @@ export const Home: React.FC = () => {
     });
   };
 
-  const filteredItems = items.filter(item => {
-    const matchesCategory = activeCategory === 'all' || item.category === activeCategory;
-    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          item.description.toLowerCase().includes(searchQuery.toLowerCase());
-    
-    // Veg Filter
-    if (showVegOnly && !item.isVegetarian) return false;
+  const filteredItems = items
+    .filter(item => {
+      const matchesCategory = activeCategory === 'all' || item.category === activeCategory;
+      const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
+                            item.description.toLowerCase().includes(searchQuery.toLowerCase());
 
-    // Favorites Filter
-    if (showFavoritesOnly && !userFavorites.has(item.id)) return false;
+      if (showVegOnly && !item.isVegetarian) return false;
+      if (showQuickPrepOnly && (item.preparationTime || 0) > 10) return false;
+      if (showFavoritesOnly && !userFavorites.has(item.id)) return false;
 
-    return matchesCategory && matchesSearch;
-  });
+      return matchesCategory && matchesSearch;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'price-asc') return a.price - b.price;
+      if (sortBy === 'price-desc') return b.price - a.price;
+      if (sortBy === 'prep-asc') return (a.preparationTime || 0) - (b.preparationTime || 0);
+      return 0;
+    });
 
   const categories = ['all', ...Object.values(ProductCategory)];
 
@@ -103,90 +99,155 @@ export const Home: React.FC = () => {
   }
 
   return (
-    <div className="space-y-12">
-      {user && <WelcomeToast name={user.displayName || 'Guest'} />}
-      
+    <div className="space-y-6 sm:space-y-10">
       {/* Header & Controls */}
-      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-8 border-b border-black dark:border-white pb-8 transition-colors duration-300">
+      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-5 sm:gap-8 border-b border-black dark:border-white pb-5 sm:pb-8 transition-colors duration-300">
         <div className="max-w-xl">
-          <h1 className="text-5xl font-serif font-bold text-black dark:text-white mb-4 leading-tight transition-colors duration-300">Menu</h1>
-          <p className="text-gray-600 dark:text-gray-400 font-light text-lg">Curated selection of seasonal dishes focused on simplicity and quality ingredients.</p>
+          <h1 className="text-3xl sm:text-5xl font-serif font-bold text-black dark:text-white mb-2 sm:mb-4 leading-tight transition-colors duration-300">Menu</h1>
+          <p className="text-gray-600 dark:text-gray-400 font-light text-sm sm:text-lg">Order fresh campus meals ahead and skip the pickup queue.</p>
         </div>
         
-        <div className="w-full xl:w-auto flex flex-col md:flex-row gap-6 md:items-center">
-          {/* Smart Filters */}
-          <div className="flex gap-3">
+        <div className="w-full xl:w-auto flex flex-col md:flex-row flex-wrap gap-3.5 sm:gap-4 md:items-center">
+          {/* Search Bar (16px on mobile to prevent iOS zoom) */}
+          <div className="flex items-center gap-2 border-b border-gray-300 dark:border-gray-700 pb-1 focus-within:border-black dark:focus-within:border-white transition-colors w-full md:w-60 order-first md:order-last">
+            <Search className="w-4 h-4 text-black dark:text-white shrink-0" />
+            <input 
+              type="text" 
+              placeholder="Search dishes..." 
+              className="outline-none text-base sm:text-sm bg-transparent flex-grow py-2 placeholder:text-gray-500 font-medium tracking-wide text-black dark:text-white min-w-0"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center text-zinc-400 hover:text-black dark:hover:text-white shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Smart Filters (Single-row horizontal scroll on mobile, wrap on desktop) */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible pb-0.5 sm:pb-0">
+
              <button
-               onClick={() => fetchMenu(true)}
-               className="flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-widest border border-gray-300 dark:border-gray-700 text-gray-500 hover:border-black dark:hover:border-white hover:text-black dark:hover:text-white transition-all"
+               type="button"
+               onClick={() => {
+                 soundService.playTapPop();
+                 setShowVegOnly(!showVegOnly);
+               }}
+               className={`min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold uppercase tracking-widest border transition-all whitespace-nowrap shrink-0 ${
+                 showVegOnly 
+                   ? 'bg-green-700 text-white border-green-700' 
+                   : 'bg-transparent text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:border-green-600 hover:text-green-700 dark:hover:text-green-400'
+               }`}
              >
-               Refresh
+               <Leaf className="w-3.5 h-3.5 shrink-0" /> Veg Only
              </button>
 
              <button
-               onClick={() => setShowVegOnly(!showVegOnly)}
-               className={`flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-widest border transition-all ${
-                 showVegOnly 
-                   ? 'bg-green-600 text-white border-green-600' 
-                   : 'bg-transparent text-gray-500 border-gray-300 dark:border-gray-700 hover:border-green-600 hover:text-green-600'
+               type="button"
+               onClick={() => {
+                 soundService.playTapPop();
+                 setShowQuickPrepOnly(!showQuickPrepOnly);
+               }}
+               className={`min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold uppercase tracking-widest border transition-all whitespace-nowrap shrink-0 ${
+                 showQuickPrepOnly 
+                   ? 'bg-black dark:bg-white text-white dark:text-black border-black dark:border-white' 
+                   : 'bg-transparent text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:border-black dark:hover:border-white hover:text-black dark:hover:text-white'
                }`}
              >
-               <Leaf className="w-3 h-3" /> Veg Only
+               <Clock className="w-3.5 h-3.5 shrink-0" /> Quick (&le;10m)
              </button>
 
              {user && (
                <button
-                 onClick={() => setShowFavoritesOnly(!showFavoritesOnly)}
-                 className={`flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-widest border transition-all ${
+                 type="button"
+                 onClick={() => {
+                   soundService.playTapPop();
+                   setShowFavoritesOnly(!showFavoritesOnly);
+                 }}
+                 className={`min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold uppercase tracking-widest border transition-all whitespace-nowrap shrink-0 ${
                    showFavoritesOnly 
                      ? 'bg-red-600 text-white border-red-600' 
-                     : 'bg-transparent text-gray-500 border-gray-300 dark:border-gray-700 hover:border-red-600 hover:text-red-600'
+                     : 'bg-transparent text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:border-red-600 hover:text-red-600'
                  }`}
                >
-                 <Heart className={`w-3 h-3 ${showFavoritesOnly ? 'fill-white' : ''}`} /> Favorites
+                 <Heart className={`w-3.5 h-3.5 shrink-0 ${showFavoritesOnly ? 'fill-white' : ''}`} /> Favorites
                </button>
              )}
-          </div>
-
-          <div className="flex items-center gap-3 border-b border-gray-300 dark:border-gray-700 pb-2 focus-within:border-black dark:focus-within:border-white transition-colors w-full md:w-64">
-            <Search className="w-4 h-4 text-black dark:text-white" />
-            <input 
-              type="text" 
-              placeholder="SEARCH DISHES" 
-              className="outline-none text-sm bg-transparent flex-grow placeholder:text-gray-500 font-medium tracking-wide text-black dark:text-white"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
           </div>
         </div>
       </div>
 
-      {/* Categories */}
-      <div className="flex flex-wrap gap-4">
-        {categories.map(cat => (
-          <button
-            key={cat}
-            onClick={() => setActiveCategory(cat)}
-            className={`px-6 py-2 text-sm font-bold uppercase tracking-widest transition-all border ${
-              activeCategory === cat 
-                ? 'bg-black dark:bg-white text-white dark:text-black border-black dark:border-white' 
-                : 'bg-white dark:bg-black text-gray-500 dark:text-gray-500 border-gray-200 dark:border-gray-800 hover:border-black dark:hover:border-white hover:text-black dark:hover:text-white'
-            }`}
-          >
-            {cat}
-          </button>
-        ))}
+      {/* Categories & Sort */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-gray-200 dark:border-zinc-800 pb-2 sm:pb-1">
+        <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar">
+          {categories.map(cat => {
+            const isSelected = activeCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => {
+                  soundService.playTapPop();
+                  setActiveCategory(cat);
+                }}
+                className={`relative min-h-[44px] px-3.5 sm:px-5 py-2.5 text-xs sm:text-sm font-bold uppercase tracking-widest transition-colors whitespace-nowrap shrink-0 ${
+                  isSelected
+                    ? 'text-black dark:text-white'
+                    : 'text-gray-500 dark:text-gray-400 hover:text-black dark:hover:text-white'
+                }`}
+              >
+                {cat}
+                <span
+                  className={`absolute inset-x-2 bottom-0 h-[2.5px] bg-black dark:bg-white transition-transform duration-300 origin-center ${
+                    isSelected ? 'scale-x-100' : 'scale-x-0'
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+          <span className="sm:hidden text-[11px] font-mono uppercase tracking-wider text-zinc-500 dark:text-zinc-400 tabular-nums">
+            {filteredItems.length} {filteredItems.length === 1 ? 'dish' : 'dishes'}
+          </span>
+          <div className="flex items-center gap-2">
+            <label htmlFor="menu-sort" className="text-xs font-mono uppercase tracking-wider text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+              Sort:
+            </label>
+            <select
+              id="menu-sort"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as 'default' | 'price-asc' | 'price-desc' | 'prep-asc')}
+              className="min-h-[44px] sm:min-h-[40px] bg-white dark:bg-black border border-gray-300 dark:border-gray-700 px-3 py-1.5 text-xs font-mono uppercase tracking-wider text-black dark:text-white outline-none focus:border-black dark:focus:border-white"
+            >
+              <option value="default">Featured</option>
+              <option value="prep-asc">Fastest Prep</option>
+              <option value="price-asc">Price: Low to High</option>
+              <option value="price-desc">Price: High to Low</option>
+            </select>
+          </div>
+        </div>
       </div>
 
       {/* Grid */}
       {filteredItems.length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-12">
-          {filteredItems.map(item => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-x-8 sm:gap-y-10">
+          {filteredItems.map((item, idx) => (
             <MenuItemCard 
               key={item.id} 
               item={item} 
+              index={idx}
               isFavorite={userFavorites.has(item.id)}
               onToggleFavorite={toggleFavoriteLocal}
+              onSelectDish={setSelectedDish}
             />
           ))}
         </div>
@@ -196,7 +257,7 @@ export const Home: React.FC = () => {
               <p className="text-black dark:text-white font-serif text-2xl italic">No dishes found.</p>
               <p className="text-gray-500 mt-2 text-sm">Try adjusting your filters.</p>
               <button 
-                onClick={() => { setActiveCategory('all'); setSearchQuery(''); setShowVegOnly(false); setShowFavoritesOnly(false); }}
+                onClick={() => { setActiveCategory('all'); setSearchQuery(''); setShowVegOnly(false); setShowQuickPrepOnly(false); setShowFavoritesOnly(false); setSortBy('default'); }}
                 className="mt-6 text-xs font-bold uppercase tracking-widest border-b border-black dark:border-white pb-1 hover:text-gray-500 hover:border-gray-500 transition-colors"
               >
                 Clear all filters
@@ -204,6 +265,14 @@ export const Home: React.FC = () => {
             </>
         </div>
       )}
+
+      {/* Dish Quick-View Sheet */}
+      <DishQuickViewModal
+        item={selectedDish}
+        isFavorite={selectedDish ? userFavorites.has(selectedDish.id) : false}
+        onToggleFavorite={toggleFavoriteLocal}
+        onClose={() => setSelectedDish(null)}
+      />
     </div>
   );
 };

@@ -14,24 +14,20 @@ import {
   getDoc,
   arrayUnion,
   arrayRemove,
-  serverTimestamp,
   orderBy,
   limit,
   startAfter
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { db, auth } from '../firebase';
 import { MenuItem, Order, OrderStatus, TimeSlot, ProductCategory, UserProfile } from '../types';
 import { MAX_ORDERS_PER_SLOT } from '../constants';
+import { AITS_DEFAULT_MENU_DATA } from '../data/defaultMenu';
 
-// Mock data for fallback when Firestore permissions are missing
-export const MOCK_MENU_ITEMS: MenuItem[] = [
-  { id: 'mock1', name: 'Avocado Toast', description: 'Sourdough, smashed avocado, chili flakes.', price: 12, category: ProductCategory.Breakfast, preparationTime: 10, isAvailable: true, imageUrl: 'https://images.unsplash.com/photo-1588137372308-15f75323ca8d?auto=format&fit=crop&w=800&q=80', isVegetarian: true, isSpicy: true },
-  { id: 'mock2', name: 'Truffle Burger', description: 'Angus beef, truffle mayo, brioche bun.', price: 18, category: ProductCategory.Lunch, preparationTime: 20, isAvailable: true, imageUrl: 'https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=800&q=80', isVegetarian: false },
-  { id: 'mock3', name: 'Quinoa Salad', description: 'Kale, quinoa, cherry tomatoes, lemon vinaigrette.', price: 14, category: ProductCategory.Lunch, preparationTime: 10, isAvailable: true, imageUrl: 'https://images.unsplash.com/photo-1512621776951-a57141f2eefd?auto=format&fit=crop&w=800&q=80', isVegetarian: true },
-  { id: 'mock4', name: 'Espresso', description: 'Double shot single origin.', price: 3.5, category: ProductCategory.Beverages, preparationTime: 5, isAvailable: true, imageUrl: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=800&q=80', isVegetarian: true },
-  { id: 'mock5', name: 'Matcha Latte', description: 'Ceremonial grade matcha, oat milk.', price: 5.5, category: ProductCategory.Beverages, preparationTime: 5, isAvailable: true, imageUrl: 'https://images.unsplash.com/photo-1515825838458-f2a94b20105a?auto=format&fit=crop&w=800&q=80', isVegetarian: true },
-  { id: 'mock6', name: 'Acai Bowl', description: 'Organic acai, granola, fresh berries.', price: 15, category: ProductCategory.Breakfast, preparationTime: 12, isAvailable: true, imageUrl: 'https://images.unsplash.com/photo-1590301157890-4810ed352733?auto=format&fit=crop&w=800&q=80', isVegetarian: true },
-];
+// Authentic AITS Canteen Default Menu Items (In Rupees ₹)
+export const AITS_CANTEEN_DEFAULT_ITEMS: MenuItem[] = AITS_DEFAULT_MENU_DATA.map((item) => ({
+  ...item,
+  category: item.category as ProductCategory,
+}));
 
 // --- SETTINGS ---
 
@@ -72,16 +68,32 @@ export const getMenuItems = async (forceRefresh = false): Promise<MenuItem[]> =>
     const querySnapshot = await getDocs(q);
     
     if (!querySnapshot.empty) {
-      const items = querySnapshot.docs.map(d => ({ id: d.id, ...d.data() } as MenuItem));
-      cachedMenuItems = items;
+      const rawItems = querySnapshot.docs.map(d => ({ id: d.id, ...d.data() } as MenuItem));
+      
+      // Deduplicate items by normalized name & remove any legacy mock items
+      const seen = new Set<string>();
+      const deduplicated: MenuItem[] = [];
+      for (const item of rawItems) {
+        const norm = (item.name || '').trim().toLowerCase();
+        // Skip legacy mock items if any still exist in Firestore
+        if (norm.includes('avocado') || norm.includes('truffle') || norm.includes('quinoa') || norm.includes('acai')) {
+          continue;
+        }
+        if (!seen.has(norm)) {
+          seen.add(norm);
+          deduplicated.push(item);
+        }
+      }
+
+      cachedMenuItems = deduplicated;
       lastMenuFetchTime = now;
-      return items;
+      return deduplicated;
     }
     
-    return [];
+    return AITS_CANTEEN_DEFAULT_ITEMS;
   } catch (error: any) {
-    console.warn("Firestore access failed, returning mock data.");
-    return MOCK_MENU_ITEMS;
+    console.warn("Firestore access error, returning default AITS menu items.", error);
+    return AITS_CANTEEN_DEFAULT_ITEMS;
   }
 };
 
@@ -150,89 +162,127 @@ export const ensureSlotExists = async (slotId: string, startTime: Date) => {
   }
 };
 
+export const getTimeSlotStatuses = async (): Promise<Record<string, TimeSlot>> => {
+  try {
+    const q = query(collection(db, 'timeSlots'), limit(60));
+    const snapshot = await getDocs(q);
+    const map: Record<string, TimeSlot> = {};
+    for (const d of snapshot.docs) {
+      map[d.id] = { id: d.id, ...(d.data() as Omit<TimeSlot, 'id'>) };
+    }
+    return map;
+  } catch (err) {
+    console.warn('Could not load slot capacities:', err);
+    return {};
+  }
+};
+
 export const createOrder = async (
-  userId: string, 
-  userEmail: string, 
-  items: MenuItem[], 
+  _userId: string,
+  _userEmail: string,
+  items: MenuItem[],
   quantities: Record<string, number>,
-  slotId: string, 
+  slotId: string,
   slotDate: Date,
   transactionId: string,
   customerName: string,
-  customerMobile: string
+  customerMobile: string,
+  paymentMethod: 'RAZORPAY' | 'UPI_QR' | 'COUNTER_CASH' = 'UPI_QR',
+  razorpayMeta?: { razorpayOrderId: string; razorpayPaymentId: string },
+  cookingNote?: string
 ): Promise<string> => {
-  
-  const totalAmount = items.reduce((sum, item) => sum + (item.price * quantities[item.id]), 0);
-  const orderItems = items.map(item => ({
-    menuItemId: item.id,
-    name: item.name,
-    price: item.price,
-    quantity: quantities[item.id]
-  }));
-
-  if (totalAmount <= 0) throw new Error("Order amount must be positive");
-  if (items.length === 0) throw new Error("Order must contain items");
-  if (slotDate < new Date(Date.now() - 5 * 60 * 1000)) throw new Error("Cannot book past time slots");
-
-  try {
-    const orderId = await runTransaction(db, async (transaction) => {
-      const slotRef = doc(db, 'timeSlots', slotId);
-      const slotDoc = await transaction.get(slotRef);
-
-      let currentOrders = 0;
-      let maxOrders = MAX_ORDERS_PER_SLOT;
-      let status = 'available';
-
-      if (slotDoc.exists()) {
-        const slotData = slotDoc.data() as TimeSlot;
-        currentOrders = slotData.currentOrders || 0;
-        maxOrders = slotData.maxOrders;
-        status = slotData.status;
-      }
-
-      if (status !== 'available' || currentOrders >= maxOrders) {
-        throw new Error("SLOT_FULL");
-      }
-
-      transaction.set(slotRef, {
-        id: slotId,
-        startTime: Timestamp.fromDate(slotDate),
-        maxOrders,
-        currentOrders: currentOrders + 1,
-        status: (currentOrders + 1 >= maxOrders) ? 'full' : 'available'
-      }, { merge: true });
-
-      const newOrderRef = doc(collection(db, 'orders'));
-      const newOrder: Omit<Order, 'id'> = {
-        userId,
-        userEmail,
-        customerName,
-        customerMobile,
-        items: orderItems,
-        totalAmount,
-        status: OrderStatus.PENDING,
-        scheduledTime: Timestamp.fromDate(slotDate),
-        slotId,
-        transactionId,
-        createdAt: Timestamp.now(),
-        expireAt: Timestamp.fromMillis(Date.now() + 180 * 24 * 60 * 60 * 1000)
-      };
-      
-      transaction.set(newOrderRef, newOrder);
-
-      // --- Rate Limiting: Update user's lastOrderTime ---
-      const userRef = doc(db, 'users', userId);
-      transaction.update(userRef, {
-        lastOrderTime: serverTimestamp()
-      });
-
-      return newOrderRef.id;
-    });
-    return orderId;
-  } catch (e) {
-    console.error("Transaction failed: ", e);
-    throw e;
+  if (items.length === 0) throw new Error('Order must contain items');
+  if (slotDate < new Date(Date.now() - 5 * 60 * 1000)) {
+    throw new Error('Cannot book past time slots');
   }
+
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Please sign in again to complete your order.');
+  }
+
+  const idToken = await currentUser.getIdToken();
+  const response = await fetch('/api/orders/create', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      items: items.map((item) => ({
+        id: item.id,
+        quantity: quantities[item.id] || 1,
+      })),
+      slotId,
+      scheduledTimeIso: slotDate.toISOString(),
+      transactionId,
+      customerName,
+      customerMobile,
+      paymentMethod,
+      ...(cookingNote && cookingNote.trim()
+        ? { cookingNote: cookingNote.trim().slice(0, 200) }
+        : {}),
+      ...(razorpayMeta
+        ? {
+            razorpayOrderId: razorpayMeta.razorpayOrderId,
+            razorpayPaymentId: razorpayMeta.razorpayPaymentId,
+          }
+        : {}),
+    }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as {
+    orderId?: string;
+    error?: string;
+  };
+
+  if (!response.ok || !payload.orderId) {
+    throw new Error(payload.error || 'Failed to place order. Please try again.');
+  }
+
+  // Invalidate local menu cache so updated stock counts reflect immediately
+  cachedMenuItems = null;
+  lastMenuFetchTime = 0;
+
+  return payload.orderId;
+};
+
+export const cancelUserOrder = async (
+  orderId: string,
+  reason = 'Cancelled by customer before preparation'
+): Promise<{ cancelled: boolean; refundStatus: 'NONE' | 'PENDING' | 'REFUNDED' }> => {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Please sign in again to cancel your order.');
+  }
+
+  const idToken = await currentUser.getIdToken();
+  const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ reason }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as {
+    cancelled?: boolean;
+    refundStatus?: 'NONE' | 'PENDING' | 'REFUNDED';
+    error?: string;
+  };
+
+  if (!response.ok || !payload.cancelled) {
+    throw new Error(payload.error || 'Unable to cancel order.');
+  }
+
+  cachedMenuItems = null;
+  lastMenuFetchTime = 0;
+
+  return {
+    cancelled: true,
+    refundStatus: payload.refundStatus || 'PENDING',
+  };
 };
 
 // --- USER ORDERS ---
@@ -268,6 +318,30 @@ export const getUserOrders = async (userId: string): Promise<Order[]> => {
     console.error("Order fetch failed", error);
     return [];
   }
+};
+
+export const getOrderById = async (orderId: string): Promise<Order | null> => {
+  try {
+    const snap = await getDoc(doc(db, 'orders', orderId));
+    if (!snap.exists()) return null;
+    return { id: snap.id, ...snap.data() } as Order;
+  } catch (error) {
+    console.error("Single order fetch failed", error);
+    return null;
+  }
+};
+
+export const submitOrderFeedback = async (
+  orderId: string,
+  rating: number,
+  feedbackNote = ''
+): Promise<void> => {
+  const safeRating = Math.min(5, Math.max(1, Math.round(rating)));
+  const cleanNote = feedbackNote.trim().slice(0, 200);
+  await updateDoc(doc(db, 'orders', orderId), {
+    rating: safeRating,
+    ...(cleanNote ? { feedbackNote: cleanNote } : {}),
+  });
 };
 
 // --- USER VERIFICATION ---
@@ -340,14 +414,163 @@ export const updateOrderStatus = async (orderId: string, status: OrderStatus) =>
   return updateDoc(doc(db, 'orders', orderId), { status });
 };
 
-export const seedMenu = async () => {
-  const items = MOCK_MENU_ITEMS;
-  try {
-    for (const item of items) {
-      await addDoc(collection(db, 'menuItems'), item);
+export const cancelOrderWithReason = async (
+  orderId: string,
+  reason: string,
+  refundStatus: 'NONE' | 'PENDING' | 'REFUNDED' = 'PENDING'
+) => {
+  await runTransaction(db, async (transaction) => {
+    const orderRef = doc(db, 'orders', orderId);
+    const orderSnap = await transaction.get(orderRef);
+
+    if (!orderSnap.exists()) {
+      throw new Error('Order not found');
     }
+
+    const orderData = orderSnap.data() as Order;
+    if (orderData.status === OrderStatus.CANCELLED || orderData.status === OrderStatus.COMPLETED) {
+      throw new Error('Order is already finalized');
+    }
+
+    // Read all menuItems and slot BEFORE any writes
+    const itemRefsAndQty: Array<{ ref: ReturnType<typeof doc>; qty: number }> = [];
+    for (const item of orderData.items || []) {
+      if (item.menuItemId && !item.menuItemId.startsWith('mock')) {
+        itemRefsAndQty.push({
+          ref: doc(db, 'menuItems', item.menuItemId),
+          qty: Number(item.quantity) || 0,
+        });
+      }
+    }
+
+    const itemSnaps = await Promise.all(
+      itemRefsAndQty.map(async (entry) => ({
+        ref: entry.ref,
+        qty: entry.qty,
+        snap: await transaction.get(entry.ref),
+      }))
+    );
+
+    const slotRef = orderData.slotId ? doc(db, 'timeSlots', orderData.slotId) : null;
+    const slotSnap = slotRef ? await transaction.get(slotRef) : null;
+
+    // Writes: 1. Mark order cancelled
+    transaction.update(orderRef, {
+      status: OrderStatus.CANCELLED,
+      cancellationReason: reason,
+      refundStatus,
+    });
+
+    // Writes: 2. Restore finite stock counts
+    for (const { ref, qty, snap } of itemSnaps) {
+      if (snap.exists() && qty > 0) {
+        const data = snap.data();
+        if (typeof data.stockCount === 'number') {
+          const restored = data.stockCount + qty;
+          transaction.update(ref, {
+            stockCount: restored,
+            isAvailable: restored > 0,
+          });
+        }
+      }
+    }
+
+    // Writes: 3. Free pickup slot capacity
+    if (slotRef && slotSnap && slotSnap.exists()) {
+      const slotData = slotSnap.data() as TimeSlot;
+      const nextCount = Math.max(0, (slotData.currentOrders || 0) - 1);
+      const maxOrders = slotData.maxOrders || MAX_ORDERS_PER_SLOT;
+      transaction.update(slotRef, {
+        currentOrders: nextCount,
+        status: nextCount >= maxOrders ? 'full' : 'available',
+      });
+    }
+  });
+
+  cachedMenuItems = null;
+  lastMenuFetchTime = 0;
+};
+
+export const verifyPickupCodeAndComplete = async (
+  orderId: string,
+  enteredCode: string,
+  orderActualCode?: string
+): Promise<{ success: boolean; message: string }> => {
+  const cleanInput = enteredCode.trim();
+  
+  if (orderActualCode) {
+    if (orderActualCode !== cleanInput) {
+      return { success: false, message: 'Invalid 4-digit Pickup OTP code' };
+    }
+  } else {
+    // If orderActualCode was not cached on client, verify against Firestore doc
+    const snap = await getDoc(doc(db, 'orders', orderId));
+    if (!snap.exists()) {
+      return { success: false, message: 'Order document not found' };
+    }
+    const orderData = snap.data() as Order;
+    if (orderData.pickupCode && orderData.pickupCode !== cleanInput) {
+      return { success: false, message: 'Invalid 4-digit Pickup OTP code' };
+    }
+  }
+
+  await updateDoc(doc(db, 'orders', orderId), {
+    status: OrderStatus.COMPLETED
+  });
+  return { success: true, message: 'Pickup verified and order marked completed' };
+};
+
+export const updateMenuItemStock = async (itemId: string, stockCount: number | null) => {
+  return updateDoc(doc(db, 'menuItems', itemId), {
+    stockCount,
+    isAvailable: stockCount === null ? true : stockCount > 0
+  });
+};
+
+export const cleanupDuplicateMenuItems = async (): Promise<{ deletedCount: number; remainingCount: number }> => {
+  try {
+    const q = query(collection(db, 'menuItems'));
+    const querySnapshot = await getDocs(q);
+    
+    const seenNames = new Set<string>();
+    let deletedCount = 0;
+
+    for (const docSnap of querySnapshot.docs) {
+      const data = docSnap.data();
+      const normName = (data.name || '').trim().toLowerCase();
+      
+      // Delete legacy mock items or duplicate documents
+      const isLegacyMock = normName.includes('avocado') || normName.includes('truffle') || normName.includes('quinoa') || normName.includes('acai');
+      
+      if (isLegacyMock || seenNames.has(normName)) {
+        await deleteDoc(doc(db, 'menuItems', docSnap.id));
+        deletedCount++;
+      } else {
+        seenNames.add(normName);
+      }
+    }
+
+    // Invalidate cache
+    cachedMenuItems = null;
+    lastMenuFetchTime = 0;
+
+    return { deletedCount, remainingCount: seenNames.size };
+  } catch (error) {
+    console.error("Failed to clean duplicate menu items:", error);
+    throw error;
+  }
+};
+
+export const seedMenu = async () => {
+  try {
+    for (const item of AITS_CANTEEN_DEFAULT_ITEMS) {
+      const { id, ...itemData } = item;
+      await addDoc(collection(db, 'menuItems'), itemData);
+    }
+    cachedMenuItems = null;
+    lastMenuFetchTime = 0;
   } catch (e) {
-    console.warn("Seeding failed (permission denied). This is expected in Demo mode.");
+    console.warn("Seeding menu failed:", e);
     throw e;
   }
 };

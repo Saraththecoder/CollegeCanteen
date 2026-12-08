@@ -4,9 +4,12 @@ import { MenuItem } from '../types';
 interface CartContextType {
   items: MenuItem[];
   quantities: Record<string, number>;
-  addToCart: (item: MenuItem) => void;
+  orderNote: string;
+  setOrderNote: (note: string) => void;
+  addToCart: (item: MenuItem, openDrawer?: boolean) => void;
   removeFromCart: (itemId: string) => void;
   updateQuantity: (itemId: string, delta: number) => void;
+  reorderItems: (itemsToLoad: MenuItem[], nextQuantities: Record<string, number>) => void;
   clearCart: () => void;
   totalItems: number;
   totalPrice: number;
@@ -21,63 +24,115 @@ export const useCart = () => useContext(CartContext);
 export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [items, setItems] = useState<MenuItem[]>([]);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [orderNote, setOrderNoteState] = useState<string>('');
   const [isCartOpen, setIsCartOpen] = useState(false);
 
   // Load from local storage
   useEffect(() => {
     const savedCart = localStorage.getItem('noir_cart');
     if (savedCart) {
-      const { items: savedItems, quantities: savedQuantities } = JSON.parse(savedCart);
-      setItems(savedItems);
-      setQuantities(savedQuantities);
+      try {
+        const parsed = JSON.parse(savedCart);
+        if (parsed && Array.isArray(parsed.items) && parsed.quantities && typeof parsed.quantities === 'object') {
+          setItems(parsed.items);
+          setQuantities(parsed.quantities);
+          if (typeof parsed.orderNote === 'string') {
+            setOrderNoteState(parsed.orderNote.slice(0, 200));
+          }
+        }
+      } catch {
+        localStorage.removeItem('noir_cart');
+      }
     }
   }, []);
 
   // Save to local storage
   useEffect(() => {
-    localStorage.setItem('noir_cart', JSON.stringify({ items, quantities }));
-  }, [items, quantities]);
+    localStorage.setItem('noir_cart', JSON.stringify({ items, quantities, orderNote }));
+  }, [items, quantities, orderNote]);
 
-  const addToCart = (item: MenuItem) => {
-    if (!quantities[item.id]) {
-      setItems([...items, item]);
-      setQuantities({ ...quantities, [item.id]: 1 });
-    } else {
-      setQuantities({ ...quantities, [item.id]: quantities[item.id] + 1 });
+  const setOrderNote = (note: string) => {
+    setOrderNoteState(note.slice(0, 200));
+  };
+
+  const getMaxAllowed = (item?: MenuItem): number => {
+    if (item && typeof item.stockCount === 'number' && item.stockCount >= 0) {
+      return Math.min(item.stockCount, 50);
     }
-    setIsCartOpen(true);
+    return 50;
+  };
+
+  const addToCart = (item: MenuItem, openDrawer = false) => {
+    if (!item.isAvailable) return;
+    const maxQty = getMaxAllowed(item);
+    const currentQty = quantities[item.id] || 0;
+    if (currentQty >= maxQty) return;
+
+    if (!currentQty) {
+      setItems((prev) => [...prev, item]);
+      setQuantities((prev) => ({ ...prev, [item.id]: 1 }));
+    } else {
+      setQuantities((prev) => ({ ...prev, [item.id]: Math.min(maxQty, currentQty + 1) }));
+    }
+
+    if (openDrawer) {
+      setIsCartOpen(true);
+    }
   };
 
   const removeFromCart = (itemId: string) => {
-    setItems(items.filter(i => i.id !== itemId));
-    const newQuantities = { ...quantities };
-    delete newQuantities[itemId];
-    setQuantities(newQuantities);
+    setItems((prev) => prev.filter(i => i.id !== itemId));
+    setQuantities((prev) => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
   };
 
   const updateQuantity = (itemId: string, delta: number) => {
-    const newQty = (quantities[itemId] || 0) + delta;
+    const item = items.find((i) => i.id === itemId);
+    const maxQty = getMaxAllowed(item);
+    const current = quantities[itemId] || 0;
+    const newQty = Math.min(maxQty, current + delta);
     if (newQty <= 0) {
       removeFromCart(itemId);
     } else {
-      setQuantities({ ...quantities, [itemId]: newQty });
+      setQuantities((prev) => ({ ...prev, [itemId]: newQty }));
     }
+  };
+
+  const reorderItems = (itemsToLoad: MenuItem[], nextQuantities: Record<string, number>) => {
+    setItems(itemsToLoad);
+    setQuantities(nextQuantities);
+    setIsCartOpen(true);
   };
 
   const clearCart = () => {
     setItems([]);
     setQuantities({});
+    setOrderNoteState('');
   };
 
-  const toggleCart = () => setIsCartOpen(!isCartOpen);
+  const toggleCart = () => setIsCartOpen((prev) => !prev);
 
   const totalItems = Object.values(quantities).reduce((a: number, b: number) => a + b, 0);
   const totalPrice = items.reduce((sum, item) => sum + (item.price * (quantities[item.id] || 0)), 0);
 
   return (
-    <CartContext.Provider value={{ 
-      items, quantities, addToCart, removeFromCart, updateQuantity, 
-      clearCart, totalItems, totalPrice, isCartOpen, toggleCart 
+    <CartContext.Provider value={{
+      items,
+      quantities,
+      orderNote,
+      setOrderNote,
+      addToCart,
+      removeFromCart,
+      updateQuantity,
+      reorderItems,
+      clearCart,
+      totalItems,
+      totalPrice,
+      isCartOpen,
+      toggleCart,
     }}>
       {children}
     </CartContext.Provider>

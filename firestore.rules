@@ -1,160 +1,245 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
+    // Default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     // ==========================================
     // HELPER FUNCTIONS
     // ==========================================
-    
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+
     function isAuthenticated() {
       return request.auth != null;
-    }
-    
-    function isVerifiedUser() {
-      return isAuthenticated() && (request.auth.token.email_verified == true || request.auth.token.phone_number != null);
     }
 
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
-    
+
     function isAdmin() {
-      // Securely check admin status via token or specific user document
-      return isAuthenticated() && 
-             ((request.auth.token.email == 'admin@canteen.com' && request.auth.token.email_verified == true) || 
-              (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-               get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN'));
+      return isAuthenticated() && (
+        (request.auth.token.email == 'admin@canteen.com' && request.auth.token.email_verified == true) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN')
+      );
     }
 
-    // Data Validation Helpers
-    function isString(data) { return data is string; }
-    function isNumber(data) { return data is number || data is int || data is float; }
-    function isBoolean(data) { return data is bool; }
-    function isNotEmpty(data) { return isString(data) && data.size() > 0; }
-    
-    // Limits
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlotId(id) {
+      return id is string && id.size() > 0 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-:.]+$');
+    }
+
+    function isNumber(val) {
+      return val is number || val is int || val is float;
+    }
+
     function isValidAmount(amount) {
-      return isNumber(amount) && amount > 0 && amount < 10000; // Cap max order value
+      return isNumber(amount) && amount > 0 && amount < 10000;
     }
-    
+
     function isValidPhone(phone) {
-       return isString(phone) && phone.size() >= 10 && phone.size() <= 15;
+      return phone is string && phone.size() >= 10 && phone.size() <= 15;
     }
 
-    // Add check for verified status
-    function isAccountVerified() {
-      let userDoc = get(/databases/$(database)/documents/users/$(request.auth.uid));
-      return ('verified' in userDoc.data) && userDoc.data.verified == true;
-    }
-
-    // Rate Limiting Helper
-    // Firestore allows up to 20 document access calls (like get(), exists()) per rules evaluation.
-    // We use one here to fetch the user's lastOrderTime.
     function isRateLimited() {
-      let userDoc = get(/databases/$(database)/documents/users/$(request.auth.uid));
-      return ('lastOrderTime' in userDoc.data) && request.time < userDoc.data.lastOrderTime + duration.value(15, 's');
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return exists(userPath) &&
+             ('lastOrderTime' in get(userPath).data) &&
+             request.time < get(userPath).data.lastOrderTime + duration.value(15, 's');
+    }
+
+    // ==========================================
+    // ENTITY VALIDATION BLUEPRINTS
+    // ==========================================
+
+    function isValidUserPayload(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role']) &&
+             data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'verified', 'favorites', 'phone', 'createdAt', 'lastOrderTime']) &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() <= 254 &&
+             data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100 &&
+             data.role in ['USER', 'ADMIN'] &&
+             (!('verified' in data) || data.verified is bool) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 15)) &&
+             (!('favorites' in data) || (data.favorites is list && data.favorites.size() <= 50));
+    }
+
+    function isValidMenuItemPayload(data) {
+      return data.keys().hasAll(['name', 'price', 'category', 'isAvailable']) &&
+             data.keys().hasOnly(['name', 'description', 'price', 'category', 'imageUrl', 'preparationTime', 'isAvailable', 'isVegetarian', 'isSpicy', 'stockCount']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+             isNumber(data.price) && data.price > 0 && data.price < 10000 &&
+             data.category in ['breakfast', 'lunch', 'snacks', 'beverages'] &&
+             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+             (!('preparationTime' in data) || (isNumber(data.preparationTime) && data.preparationTime >= 0 && data.preparationTime <= 240)) &&
+             data.isAvailable is bool &&
+             (!('isVegetarian' in data) || data.isVegetarian is bool) &&
+             (!('isSpicy' in data) || data.isSpicy is bool) &&
+             (!('stockCount' in data) || data.stockCount == null || (data.stockCount is int && data.stockCount >= 0 && data.stockCount <= 10000));
+    }
+
+    function isValidTimeSlotPayload(data) {
+      return data.keys().hasAll(['id', 'maxOrders', 'currentOrders', 'status']) &&
+             data.keys().hasOnly(['id', 'startTime', 'maxOrders', 'currentOrders', 'status']) &&
+             isValidSlotId(data.id) &&
+             data.maxOrders is int && data.maxOrders > 0 && data.maxOrders <= 500 &&
+             data.currentOrders is int && data.currentOrders >= 0 && data.currentOrders <= data.maxOrders &&
+             data.status in ['available', 'full', 'closed'];
+    }
+
+    function isValidOrderPayload(data) {
+      return data.keys().hasAll(['userId', 'customerName', 'customerMobile', 'items', 'totalAmount', 'status', 'slotId']) &&
+             data.keys().hasOnly([
+               'userId', 'userEmail', 'customerName', 'customerMobile', 'items',
+               'totalAmount', 'status', 'scheduledTime', 'slotId', 'transactionId',
+               'pickupCode', 'orderToken', 'paymentMethod', 'razorpayOrderId',
+               'razorpayPaymentId', 'paymentVerified', 'cookingNote', 'rating',
+               'feedbackNote', 'cancellationReason', 'refundStatus', 'createdAt', 'expireAt'
+             ]) &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 254)) &&
+             data.customerName is string && data.customerName.size() > 0 && data.customerName.size() <= 100 &&
+             isValidPhone(data.customerMobile) &&
+             data.items is list && data.items.size() > 0 && data.items.size() <= 20 && data.items[0] is map &&
+             isValidAmount(data.totalAmount) &&
+             data.status in ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'COMPLETED', 'CANCELLED'] &&
+             isValidSlotId(data.slotId) &&
+             (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 128)) &&
+             (!('pickupCode' in data) || (data.pickupCode is string && data.pickupCode.size() <= 8)) &&
+             (!('orderToken' in data) || (isNumber(data.orderToken) && data.orderToken >= 100 && data.orderToken <= 9999)) &&
+             (!('paymentMethod' in data) || data.paymentMethod in ['RAZORPAY', 'UPI_QR', 'COUNTER_CASH']) &&
+             (!('paymentVerified' in data) || data.paymentVerified is bool) &&
+             (!('cookingNote' in data) || (data.cookingNote is string && data.cookingNote.size() <= 200)) &&
+             (!('rating' in data) || (data.rating is int && data.rating >= 1 && data.rating <= 5)) &&
+             (!('feedbackNote' in data) || (data.feedbackNote is string && data.feedbackNote.size() <= 200)) &&
+             (!('cancellationReason' in data) || (data.cancellationReason is string && data.cancellationReason.size() <= 300)) &&
+             (!('refundStatus' in data) || data.refundStatus in ['NONE', 'PENDING', 'REFUNDED']);
     }
 
     // ==========================================
     // SETTINGS COLLECTION
     // ==========================================
     match /settings/{settingId} {
-      allow read: if true;
-      allow write: if isAdmin();
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create, update: if isAdmin() &&
+                               isValidId(settingId) &&
+                               incoming().keys().hasAll(['isStoreOpen']) &&
+                               incoming().keys().hasOnly(['isStoreOpen']) &&
+                               incoming().isStoreOpen is bool;
+      allow delete: if isAdmin() && isValidId(settingId);
     }
 
     // ==========================================
-    // USERS COLLECTION
+    // USERS COLLECTION (PII ISOLATED)
     // ==========================================
     match /users/{userId} {
-      allow read: if isOwner(userId) || isAdmin();
-      
-      allow create: if isAuthenticated() && 
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAuthenticated() &&
+                       isValidId(userId) &&
                        isOwner(userId) &&
-                       request.resource.data.keys().hasAll(['email', 'displayName', 'role']) &&
-                       // Prevent role spoofing
-                       request.resource.data.role == 'USER' &&
-                       // Ensure verified is set correctly
-                       request.resource.data.verified == true;
-      
-      allow update: if (isOwner(userId) &&
-                       (
-                         // Normal update (no role change, no manual lastOrderTime spoofing, no manual verified change)
-                         (request.resource.data.role == resource.data.role && 
-                          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastOrderTime', 'verified']))
-                         ||
-                         // Rate limit update (only lastOrderTime updated to current server time)
-                         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastOrderTime']) &&
-                          request.resource.data.lastOrderTime == request.time)
-                       )) || isAdmin();
-      
-      allow delete: if isAdmin();
+                       isValidUserPayload(incoming()) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().role == 'USER' &&
+                       incoming().verified == true &&
+                       (!('lastOrderTime' in incoming()) || incoming().lastOrderTime == request.time);
+
+      allow update: if isAuthenticated() &&
+                       isValidId(userId) &&
+                       isValidUserPayload(incoming()) && (
+                         isAdmin() || (
+                           isOwner(userId) &&
+                           incoming().uid == existing().uid &&
+                           incoming().role == existing().role && (
+                             (!incoming().diff(existing()).affectedKeys().hasAny(['lastOrderTime', 'verified', 'role', 'uid', 'createdAt'])) ||
+                             (incoming().diff(existing()).affectedKeys().hasOnly(['lastOrderTime', 'phone']) &&
+                              incoming().lastOrderTime == request.time)
+                           )
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(userId);
     }
-    
+
     // ==========================================
     // MENU ITEMS COLLECTION
     // ==========================================
     match /menuItems/{itemId} {
-      allow read: if true;
-      allow write: if isAdmin(); 
+      allow get: if isValidId(itemId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(itemId) && isValidMenuItemPayload(incoming());
+      allow delete: if isAdmin() && isValidId(itemId);
+      allow update: if isValidId(itemId) &&
+                       isValidMenuItemPayload(incoming()) && (
+                         isAdmin() || (
+                           isAuthenticated() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['stockCount', 'isAvailable']) &&
+                           (incoming().stockCount == null || (incoming().stockCount is int && incoming().stockCount >= 0))
+                         )
+                       );
     }
-    
+
     // ==========================================
     // ORDERS COLLECTION
     // ==========================================
     match /orders/{orderId} {
-      allow read: if isAdmin() || 
-                     (isAuthenticated() && resource.data.userId == request.auth.uid);
-      
+      allow get: if isValidId(orderId) && (isAdmin() || (isAuthenticated() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isAuthenticated() && existing().userId == request.auth.uid);
+
       allow create: if isAuthenticated() &&
-                       request.resource.data.userId == request.auth.uid &&
-                       // 1. Validate Amounts
-                       isValidAmount(request.resource.data.totalAmount) &&
-                       
-                       // 2. Validate Items Structure
-                       request.resource.data.items.size() > 0 &&
-                       request.resource.data.items.size() <= 20 && // Max 20 unique items per order
-                       
-                       // 3. Validate Status (Must start as PENDING)
-                       (request.resource.data.status == 'PENDING') &&
-                       
-                       // 4. Validate Contact Info
-                       isNotEmpty(request.resource.data.customerName) &&
-                       request.resource.data.customerName.size() < 100 &&
-                       isValidPhone(request.resource.data.customerMobile) &&
-                       
-                       // 5. Enforce Rate Limiting
+                       isValidId(orderId) &&
+                       isValidOrderPayload(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
                        !isRateLimited() &&
-                       
-                       // 6. Enforce transaction updates lastOrderTime
                        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderTime == request.time;
-      
-      // Only Admin can change status to CONFIRMED/READY
-      // User can only CANCEL
-      allow update: if isAdmin() || 
-                       (isOwner(resource.data.userId) &&
-                        request.resource.data.status == 'CANCELLED' &&
-                        (resource.data.status == 'PENDING' || resource.data.status == 'CONFIRMED'));
-      
-      allow delete: if isAdmin();
+
+      allow update: if isAuthenticated() &&
+                       isValidId(orderId) &&
+                       isValidOrderPayload(incoming()) &&
+                       incoming().userId == existing().userId && (
+                         isAdmin() || (
+                           isOwner(existing().userId) &&
+                           existing().status in ['PENDING', 'CONFIRMED'] &&
+                           incoming().status == 'CANCELLED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancellationReason', 'refundStatus'])
+                         ) || (
+                           isOwner(existing().userId) &&
+                           existing().status == 'COMPLETED' &&
+                           !('rating' in existing()) &&
+                           incoming().status == existing().status &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'feedbackNote']) &&
+                           'rating' in incoming() &&
+                           incoming().rating is int && incoming().rating >= 1 && incoming().rating <= 5
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(orderId);
     }
-    
+
     // ==========================================
     // TIME SLOTS
     // ==========================================
     match /timeSlots/{slotId} {
-      allow read: if true;
-      // In a real app, this should be Cloud Functions only.
-      // For this architecture, we allow authenticated users to update slots 
-      // via the transaction, but we could restrict fields.
-      allow write: if isAuthenticated(); 
-    }
-
-    // ==========================================
-    // CATCH ALL - DENY EVERYTHING ELSE
-    // ==========================================
-    match /{document=**} {
-      allow read, write: if false;
+      allow get: if isValidSlotId(slotId);
+      allow list: if true;
+      allow create, update: if isAuthenticated() &&
+                               isValidSlotId(slotId) &&
+                               isValidTimeSlotPayload(incoming()) &&
+                               incoming().id == slotId;
+      allow delete: if isAdmin() && isValidSlotId(slotId);
     }
   }
 }

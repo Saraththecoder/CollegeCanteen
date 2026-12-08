@@ -5,6 +5,7 @@ import {
   signOut, 
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  sendPasswordResetEmail,
   updateProfile
 } from 'firebase/auth';
 import { auth, googleProvider, db } from '../firebase';
@@ -60,9 +61,14 @@ export const useNavigate = () => {
   }, [navigate]);
 };
 
-export const Link: React.FC<{ to: string; children: React.ReactNode; className?: string }> = ({ to, children, className }) => {
+export const Link: React.FC<{
+  to: string;
+  children: React.ReactNode;
+  className?: string;
+  onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void;
+}> = ({ to, children, className, onClick }) => {
   return (
-    <a href={`#${to}`} className={className}>
+    <a href={`#${to}`} className={className} onClick={onClick}>
       {children}
     </a>
   );
@@ -103,6 +109,7 @@ interface AuthContextType {
   signInWithGoogle: () => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   signupWithEmail: (email: string, password: string, name: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
   logout: () => Promise<void>;
   isAdmin: boolean;
   error: string | null;
@@ -161,14 +168,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             ? userSnap.data().verified 
             : true;
 
-          // Define profile data
+          const existingData = userSnap.exists() ? userSnap.data() : undefined;
+
+          // Define profile data without undefined fields (Firestore rejects undefined values)
           const profile: UserProfile = {
             uid: firebaseUser.uid,
             email: firebaseUser.email || '',
-            displayName: firebaseUser.displayName || 'User',
+            displayName:
+              (existingData?.displayName && String(existingData.displayName).trim()) ||
+              firebaseUser.displayName?.trim() ||
+              firebaseUser.email?.split('@')[0] ||
+              'Student',
             role,
             verified,
-            createdAt: userSnap.exists() ? userSnap.data().createdAt : Timestamp.now(),
+            ...(existingData?.phone ? { phone: String(existingData.phone) } : {}),
+            createdAt: existingData?.createdAt || Timestamp.now(),
           };
 
           // If new user (or just created via Auth), ensure doc exists
@@ -206,27 +220,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const handleError = (err: any) => {
-    // Only log actual system errors to console.error, user errors to warn
-    const isUserError = ['auth/wrong-password', 'auth/user-not-found', 'auth/invalid-credential', 'auth/email-already-in-use', 'auth/weak-password'].includes(err.code);
+    // Only log unexpected system errors to console.error; expected auth/config notices use console.warn
+    const expectedNotices = [
+      'auth/wrong-password',
+      'auth/user-not-found',
+      'auth/invalid-credential',
+      'auth/email-already-in-use',
+      'auth/weak-password',
+      'auth/unauthorized-domain',
+      'auth/popup-closed-by-user',
+      'auth/cancelled-popup-request',
+      'auth/popup-blocked',
+      'auth/too-many-requests',
+    ];
     
-    if (isUserError) {
-        console.warn("Auth Notice:", err.code);
+    if (expectedNotices.includes(err.code)) {
+      console.warn("Auth Notice:", err.code);
     } else {
-        console.error("Auth Error:", err.code, err.message);
+      console.error("Auth Error:", err.code, err.message);
     }
 
     let friendlyMessage = err.message || "Authentication failed.";
 
     if (err.code === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.') {
       friendlyMessage = "Configuration Error: Invalid Firebase API Key.";
-    } else if (err.code === 'auth/popup-closed-by-user') {
+    } else if (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request') {
       friendlyMessage = "Sign in cancelled.";
+    } else if (err.code === 'auth/popup-blocked') {
+      friendlyMessage = "Sign-in popup was blocked by your browser. Please allow popups or sign in with Email & Password.";
     } else if (err.code === 'auth/unauthorized-domain') {
-      friendlyMessage = `Domain Unauthorized: Add '${window.location.hostname}' to Firebase Console > Auth > Settings > Authorized Domains.`;
+      friendlyMessage = "Google Sign-In is unavailable on this address. Please sign in or register with Email & Password below.";
     } else if (err.code === 'auth/email-already-in-use') {
       friendlyMessage = "This email is already registered. Please login.";
     } else if (err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential') {
-      // Combined generic message for security
       friendlyMessage = "Incorrect email or password.";
     } else if (err.code === 'auth/too-many-requests') {
       friendlyMessage = "Access to this account has been temporarily disabled due to many failed login attempts. You can immediately restore it by resetting your password or trying again later.";
@@ -235,7 +261,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     
     setError(friendlyMessage);
-    // Propagate the friendly message as an error so callers (like Login.tsx) catch the user-facing message
     throw new Error(friendlyMessage);
   };
 
@@ -261,26 +286,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setError(null);
     try {
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-      // Update Auth Profile
       await updateProfile(userCredential.user, {
         displayName: name
       });
-      // Trigger the onAuthStateChanged listener to handle Firestore sync
     } catch (err: any) {
       handleError(err);
     }
   };
 
+  const resetPassword = async (email: string) => {
+    setError(null);
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+    } catch (err: any) {
+      if (err?.code === 'auth/user-not-found') {
+        // Return cleanly or let Login show a clear confirmation without leaking accounts
+        return;
+      }
+      handleError(err);
+    }
+  };
+
   const logout = async () => {
-    // Clear welcome message state so it shows on next login
-    sessionStorage.removeItem('noir_welcome_shown');
-    return signOut(auth);
+    setUser(null);
+    try {
+      await signOut(auth);
+    } catch {
+      // Ignore
+    }
   };
 
   const isAdmin = user?.role === UserRole.ADMIN;
 
   return (
-    <AuthContext.Provider value={{ user, loading, signInWithGoogle, loginWithEmail, signupWithEmail, logout, isAdmin, error }}>
+    <AuthContext.Provider value={{ user, loading, signInWithGoogle, loginWithEmail, signupWithEmail, resetPassword, logout, isAdmin, error }}>
       {!loading && children}
     </AuthContext.Provider>
   );

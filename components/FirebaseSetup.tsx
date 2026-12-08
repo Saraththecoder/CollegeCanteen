@@ -13,11 +13,11 @@ export const FirebaseSetup: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4 font-sans text-noir">
+    <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4 font-sans text-black">
       <div className="max-w-2xl w-full bg-white rounded-2xl shadow-xl border border-gray-200 overflow-hidden">
         
         {/* Header */}
-        <div className="bg-noir p-6 text-white text-center">
+        <div className="bg-black p-6 text-white text-center">
           <h1 className="text-2xl font-serif font-bold mb-2">{APP_NAME} Setup</h1>
           <p className="text-gray-300 text-sm">Connect your Firebase project to get started</p>
         </div>
@@ -79,9 +79,9 @@ export const FirebaseSetup: React.FC = () => {
                    Or set Environment Variables
                 </div>
                 <code className="block text-xs text-gray-500 break-all font-mono">
-                  NEXT_PUBLIC_FIREBASE_API_KEY=...<br/>
-                  NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=...<br/>
-                  NEXT_PUBLIC_FIREBASE_PROJECT_ID=...
+                  VITE_FIREBASE_API_KEY=...<br/>
+                  VITE_FIREBASE_AUTH_DOMAIN=...<br/>
+                  VITE_FIREBASE_PROJECT_ID=...
                 </code>
               </div>
             </div>

@@ -13,6 +13,7 @@ export interface UserProfile {
   createdAt: Timestamp;
   favorites?: string[]; // Array of MenuItem IDs
   verified?: boolean;
+  phone?: string;
 }
 
 export enum ProductCategory {
@@ -33,6 +34,7 @@ export interface MenuItem {
   preparationTime: number; // minutes
   isVegetarian?: boolean;
   isSpicy?: boolean;
+  stockCount?: number | null; // null or undefined means unlimited stock; 0 = out of stock
 }
 
 export interface CartItem extends MenuItem {
@@ -73,6 +75,17 @@ export interface Order {
   scheduledTime: Timestamp; // The start time of the slot
   slotId: string;
   transactionId: string; // UPI UTR or Transaction ID
+  pickupCode?: string; // 4-digit counter pickup verification code (e.g. "8204")
+  orderToken?: number; // Kitchen token number (e.g. 104)
+  paymentMethod?: 'RAZORPAY' | 'UPI_QR' | 'COUNTER_CASH';
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  paymentVerified?: boolean;
+  cookingNote?: string;
+  rating?: number;
+  feedbackNote?: string;
+  cancellationReason?: string;
+  refundStatus?: 'NONE' | 'PENDING' | 'REFUNDED';
   createdAt: Timestamp;
   expireAt?: Timestamp;
 }

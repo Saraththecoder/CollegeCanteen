@@ -1,0 +1,113 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated student, staff, or admin profile for the canteen.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["USER", "ADMIN"] },
+        "verified": { "type": "boolean" },
+        "favorites": { "type": "array" },
+        "phone": { "type": "string", "maxLength": 15 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastOrderTime": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "verified"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Canteen dish with pricing, preparation time, dietary markers, and stock count.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "price": { "type": "number" },
+        "category": { "type": "string", "enum": ["breakfast", "lunch", "snacks", "beverages"] },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "preparationTime": { "type": "number" },
+        "isAvailable": { "type": "boolean" },
+        "isVegetarian": { "type": "boolean" },
+        "isSpicy": { "type": "boolean" },
+        "stockCount": { "type": "number" }
+      },
+      "required": ["name", "price", "category", "isAvailable"]
+    },
+    "TimeSlot": {
+      "title": "TimeSlot",
+      "description": "Scheduled 15-minute pickup capacity window.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-:.]+$" },
+        "startTime": { "type": "string", "format": "date-time" },
+        "maxOrders": { "type": "number" },
+        "currentOrders": { "type": "number" },
+        "status": { "type": "string", "enum": ["available", "full", "closed"] }
+      },
+      "required": ["id", "maxOrders", "currentOrders", "status"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer food order with slot booking, pickup OTP, token, and payment status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 254 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerMobile": { "type": "string", "minLength": 10, "maxLength": 15 },
+        "items": { "type": "array" },
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "PREPARING", "READY", "COMPLETED", "CANCELLED"] },
+        "scheduledTime": { "type": "string", "format": "date-time" },
+        "slotId": { "type": "string", "maxLength": 64 },
+        "transactionId": { "type": "string", "maxLength": 128 },
+        "pickupCode": { "type": "string", "maxLength": 8 },
+        "orderToken": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["RAZORPAY", "UPI_QR", "COUNTER_CASH"] },
+        "razorpayOrderId": { "type": "string", "maxLength": 128 },
+        "razorpayPaymentId": { "type": "string", "maxLength": 128 },
+        "paymentVerified": { "type": "boolean" },
+        "cookingNote": { "type": "string", "maxLength": 200 },
+        "rating": { "type": "number" },
+        "feedbackNote": { "type": "string", "maxLength": 200 },
+        "cancellationReason": { "type": "string", "maxLength": 300 },
+        "refundStatus": { "type": "string", "enum": ["NONE", "PENDING", "REFUNDED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerName", "customerMobile", "items", "totalAmount", "status", "slotId"]
+    },
+    "StoreSetting": {
+      "title": "StoreSetting",
+      "description": "Global store open/closed operational toggle.",
+      "type": "object",
+      "properties": {
+        "isStoreOpen": { "type": "boolean" }
+      },
+      "required": ["isStoreOpen"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles and favorites isolated per owner and admin."
+    },
+    "/menuItems/{itemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Publicly readable canteen menu items with admin management and transactional stock updates."
+    },
+    "/timeSlots/{slotId}": {
+      "schema": { "$ref": "#/entities/TimeSlot" },
+      "description": "Pickup time slot counters for capacity control."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders readable only by owner or canteen admin."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSetting" },
+      "description": "Store open/closed configuration readable publicly and writable by admins."
+    }
+  }
+}
