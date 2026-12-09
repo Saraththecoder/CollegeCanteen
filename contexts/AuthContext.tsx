@@ -121,6 +121,7 @@ export const useAuth = () => useContext(AuthContext);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [hasAdminClaim, setHasAdminClaim] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -160,6 +161,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (firebaseUser) {
+        firebaseUser
+          .getIdTokenResult()
+          .then((res) => {
+            setHasAdminClaim(res.claims?.admin === true || res.claims?.role === 'ADMIN');
+          })
+          .catch(() => setHasAdminClaim(false));
+
         const userRef = doc(db, 'users', firebaseUser.uid);
         let didAttemptCreate = false;
 
@@ -203,6 +211,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         );
       } else {
+        setHasAdminClaim(false);
         setUser(null);
         setLoading(false);
       }
@@ -303,6 +312,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
+    setHasAdminClaim(false);
     setUser(null);
     try {
       await signOut(auth);
@@ -311,7 +321,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const isAdmin = user?.role === UserRole.ADMIN;
+  const isAdmin = hasAdminClaim || user?.role === UserRole.ADMIN;
 
   return (
     <AuthContext.Provider value={{ user, loading, signInWithGoogle, loginWithEmail, signupWithEmail, resetPassword, logout, isAdmin, error }}>

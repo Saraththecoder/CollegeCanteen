@@ -13,7 +13,10 @@
         "favorites": { "type": "array" },
         "phone": { "type": "string", "maxLength": 15 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "lastOrderTime": { "type": "string", "format": "date-time" }
+        "lastOrderTime": { "type": "string", "format": "date-time" },
+        "lastOrderId": { "type": "string", "maxLength": 128 },
+        "lastCancelTime": { "type": "string", "format": "date-time" },
+        "lastCancelledOrderId": { "type": "string", "maxLength": 128 }
       },
       "required": ["uid", "email", "displayName", "role", "verified"]
     },
@@ -44,7 +47,8 @@
         "startTime": { "type": "string", "format": "date-time" },
         "maxOrders": { "type": "number" },
         "currentOrders": { "type": "number" },
-        "status": { "type": "string", "enum": ["available", "full", "closed"] }
+        "status": { "type": "string", "enum": ["available", "full", "closed"] },
+        "expireAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "maxOrders", "currentOrders", "status"]
     },
@@ -74,9 +78,22 @@
         "feedbackNote": { "type": "string", "maxLength": 200 },
         "cancellationReason": { "type": "string", "maxLength": 300 },
         "refundStatus": { "type": "string", "enum": ["NONE", "PENDING", "REFUNDED"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expireAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "customerName", "customerMobile", "items", "totalAmount", "status", "slotId"]
+    },
+    "DailyCounter": {
+      "title": "DailyCounter",
+      "description": "IST-scoped sharded daily token counter for collision-free order tokens (#101-#9999).",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "shard": { "type": "number" },
+        "count": { "type": "number" },
+        "expireAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dateKey", "shard", "count"]
     },
     "StoreSetting": {
       "title": "StoreSetting",
@@ -108,6 +125,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreSetting" },
       "description": "Store open/closed configuration readable publicly and writable by admins."
+    },
+    "/dailyCounters/{counterId}": {
+      "schema": { "$ref": "#/entities/DailyCounter" },
+      "description": "IST-scoped sharded daily counters (10 shards per IST date) for sequential collision-free order tokens."
     }
   }
 }

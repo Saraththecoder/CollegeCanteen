@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import { AITS_DEFAULT_MENU_DATA } from '../data/defaultMenu.ts';
 import { MAX_ORDERS_PER_SLOT } from '../constants.ts';
+import {
+  getIstDateKey,
+  getIstDailyCounterId,
+  computeShardedDailyToken,
+} from '../utils/istTime.ts';
 
 export interface ApiRequestInput {
   method: string;
@@ -76,16 +81,124 @@ const FIREBASE_PROJECT_ID =
   process.env.FIREBASE_PROJECT_ID ||
   process.env.VITE_FIREBASE_PROJECT_ID ||
   'studio-7053793264-2537e';
+const FIREBASE_PROJECT_NUMBER =
+  process.env.FIREBASE_PROJECT_NUMBER || '85567793047';
+const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === 'true';
 const GOOGLE_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+const APP_CHECK_JWKS_URL = 'https://firebaseappcheck.googleapis.com/v1/jwks';
 const FIRESTORE_DOC_BASE = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
   FIREBASE_PROJECT_ID
 )}/databases/(default)/documents`;
 const DEFAULT_MAX_ORDERS_PER_SLOT = MAX_ORDERS_PER_SLOT || 150;
 
-let cachedJwks: { keys: GoogleJwk[]; expiresAt: number } | null = null;
+interface JwksCacheEntry {
+  keys: GoogleJwk[];
+  expiresAt: number;
+}
+
+interface ServiceAccountConfig {
+  clientEmail: string;
+  privateKey: string;
+}
+
+const jwksCaches = new Map<string, JwksCacheEntry>();
+const jwksInFlight = new Map<string, Promise<GoogleJwk[]>>();
+let cachedServiceToken: { token: string; expiresAt: number } | null = null;
+let serviceTokenInFlight: Promise<string | null> | null = null;
 const pendingRazorpayOrders = new Map<string, PendingOrderRecord>();
 const verifiedPaymentIds = new Set<string>();
+
+function getServiceAccountConfig(): ServiceAccountConfig | null {
+  const rawJson = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson) as { client_email?: string; private_key?: string };
+      if (parsed.client_email && parsed.private_key) {
+        return {
+          clientEmail: parsed.client_email.trim(),
+          privateKey: parsed.private_key.replace(/\\n/g, '\n'),
+        };
+      }
+    } catch {
+      console.warn('Invalid FIREBASE_SERVICE_ACCOUNT_JSON ignored');
+    }
+  }
+
+  const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
+  const privateKey = (process.env.FIREBASE_PRIVATE_KEY || '').replace(/\\n/g, '\n').trim();
+  if (clientEmail && privateKey) {
+    return { clientEmail, privateKey };
+  }
+  return null;
+}
+
+async function getServiceAccountAccessToken(): Promise<string | null> {
+  const creds = getServiceAccountConfig();
+  if (!creds) return null;
+
+  if (cachedServiceToken && Date.now() < cachedServiceToken.expiresAt) {
+    return cachedServiceToken.token;
+  }
+  if (serviceTokenInFlight) {
+    return serviceTokenInFlight;
+  }
+
+  serviceTokenInFlight = (async () => {
+    try {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const headerB64 = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+      const claimB64 = Buffer.from(
+        JSON.stringify({
+          iss: creds.clientEmail,
+          scope: 'https://www.googleapis.com/auth/datastore',
+          aud: 'https://oauth2.googleapis.com/token',
+          iat: nowSec,
+          exp: nowSec + 3600,
+        })
+      ).toString('base64url');
+      const unsignedJwt = `${headerB64}.${claimB64}`;
+      const signature = crypto
+        .sign('RSA-SHA256', Buffer.from(unsignedJwt, 'utf8'), creds.privateKey)
+        .toString('base64url');
+      const assertion = `${unsignedJwt}.${signature}`;
+
+      const res = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+          assertion,
+        }).toString(),
+      });
+
+      if (!res.ok) {
+        return null;
+      }
+
+      const data = (await res.json()) as { access_token?: string; expires_in?: number };
+      if (!data.access_token) return null;
+
+      const ttlMs = Math.max(60_000, ((Number(data.expires_in) || 3600) - 120) * 1000);
+      cachedServiceToken = {
+        token: data.access_token,
+        expiresAt: Date.now() + ttlMs,
+      };
+      return data.access_token;
+    } catch {
+      return null;
+    } finally {
+      serviceTokenInFlight = null;
+    }
+  })();
+
+  return serviceTokenInFlight;
+}
+
+async function getFirestoreAuthToken(fallbackIdToken: string): Promise<string> {
+  const saToken = await getServiceAccountAccessToken();
+  return saToken || fallbackIdToken;
+}
 
 function pruneOrderCaches(): void {
   const oneHourAgo = Date.now() - 60 * 60 * 1000;
@@ -142,77 +255,72 @@ async function razorpayApiRequest<T>(
   return data;
 }
 
-async function fetchGoogleJwks(): Promise<GoogleJwk[]> {
-  if (cachedJwks && Date.now() < cachedJwks.expiresAt) {
-    return cachedJwks.keys;
+async function fetchJwks(url: string, forceRefresh = false): Promise<GoogleJwk[]> {
+  const existing = jwksCaches.get(url);
+  if (!forceRefresh && existing && Date.now() < existing.expiresAt) {
+    return existing.keys;
   }
 
-  const response = await fetch(GOOGLE_JWKS_URL);
-  if (!response.ok) {
-    throw new Error('Unable to fetch Firebase verification keys');
-  }
-  const data = (await response.json()) as { keys?: GoogleJwk[] };
-  if (!Array.isArray(data.keys) || data.keys.length === 0) {
-    throw new Error('Invalid Firebase JWK response');
+  const pending = jwksInFlight.get(url);
+  if (pending) {
+    return pending;
   }
 
-  const cacheControl = response.headers.get('cache-control') || '';
-  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
-  const ttlMs = maxAgeMatch ? Math.min(Number(maxAgeMatch[1]) * 1000, 3600_000) : 1800_000;
+  const fetchPromise = (async () => {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) {
+        throw new Error('Unable to fetch Firebase verification keys');
+      }
+      const data = (await response.json()) as { keys?: GoogleJwk[] };
+      if (!Array.isArray(data.keys) || data.keys.length === 0) {
+        throw new Error('Invalid Firebase JWK response');
+      }
 
-  cachedJwks = {
-    keys: data.keys,
-    expiresAt: Date.now() + ttlMs,
-  };
-  return data.keys;
+      const cacheControl = response.headers.get('cache-control') || '';
+      const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+      const ttlMs = maxAgeMatch ? Math.min(Number(maxAgeMatch[1]) * 1000, 3600_000) : 1800_000;
+
+      jwksCaches.set(url, {
+        keys: data.keys,
+        expiresAt: Date.now() + ttlMs,
+      });
+      return data.keys;
+    } finally {
+      jwksInFlight.delete(url);
+    }
+  })();
+
+  jwksInFlight.set(url, fetchPromise);
+  return fetchPromise;
 }
 
-async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedUser> {
-  const parts = idToken.split('.');
+async function verifyRs256JwtWithJwks(
+  token: string,
+  jwksUrl: string
+): Promise<Record<string, unknown>> {
+  const parts = token.split('.');
   if (parts.length !== 3) {
     throw new Error('Malformed token');
   }
 
   const [headerB64, payloadB64, signatureB64] = parts;
-  const headerJson = Buffer.from(headerB64, 'base64url').toString('utf8');
-  const payloadJson = Buffer.from(payloadB64, 'base64url').toString('utf8');
-
-  const header = JSON.parse(headerJson) as { alg?: string; kid?: string };
-  const payload = JSON.parse(payloadJson) as {
-    aud?: string;
-    iss?: string;
-    sub?: string;
-    email?: string;
-    exp?: number;
-    iat?: number;
+  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
+    alg?: string;
+    kid?: string;
   };
+  const payload = JSON.parse(
+    Buffer.from(payloadB64, 'base64url').toString('utf8')
+  ) as Record<string, unknown>;
 
   if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
     throw new Error('Unsupported token header');
   }
 
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (payload.aud !== FIREBASE_PROJECT_ID) {
-    throw new Error('Invalid token audience');
-  }
-  if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) {
-    throw new Error('Invalid token issuer');
-  }
-  if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) {
-    throw new Error('Invalid token subject');
-  }
-  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
-    throw new Error('Token expired');
-  }
-  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
-    throw new Error('Token issued in the future');
-  }
-
-  const keys = await fetchGoogleJwks();
+  const keys = await fetchJwks(jwksUrl);
   let matchingKey = keys.find((k) => k.kid === header.kid);
   if (!matchingKey) {
-    cachedJwks = null;
-    const refreshed = await fetchGoogleJwks();
+    const refreshed = await fetchJwks(jwksUrl, true);
     matchingKey = refreshed.find((k) => k.kid === header.kid);
   }
   if (!matchingKey) {
@@ -235,11 +343,75 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedUser> {
     throw new Error('Invalid token signature');
   }
 
+  return payload;
+}
+
+async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedUser> {
+  const payload = (await verifyRs256JwtWithJwks(idToken, GOOGLE_JWKS_URL)) as {
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    email?: string;
+    exp?: number;
+    iat?: number;
+    auth_time?: number;
+  };
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload.aud !== FIREBASE_PROJECT_ID) {
+    throw new Error('Invalid token audience');
+  }
+  if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) {
+    throw new Error('Invalid token issuer');
+  }
+  if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) {
+    throw new Error('Invalid token subject');
+  }
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
+    throw new Error('Token expired');
+  }
+  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
+    throw new Error('Token issued in the future');
+  }
+  if (typeof payload.auth_time === 'number' && payload.auth_time > nowSec + 300) {
+    throw new Error('Invalid authentication time');
+  }
+
   return {
     uid: payload.sub,
     email: typeof payload.email === 'string' ? payload.email : '',
     idToken,
   };
+}
+
+async function verifyFirebaseAppCheckToken(appCheckToken: string): Promise<void> {
+  const payload = (await verifyRs256JwtWithJwks(appCheckToken, APP_CHECK_JWKS_URL)) as {
+    aud?: unknown;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+  };
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedProjectResource = `projects/${FIREBASE_PROJECT_NUMBER}`;
+  const audiences = Array.isArray(payload.aud)
+    ? payload.aud
+    : typeof payload.aud === 'string'
+    ? [payload.aud]
+    : [];
+
+  if (!audiences.includes(expectedProjectResource)) {
+    throw new Error('Invalid App Check audience');
+  }
+  if (payload.iss !== `https://firebaseappcheck.googleapis.com/${FIREBASE_PROJECT_NUMBER}`) {
+    throw new Error('Invalid App Check issuer');
+  }
+  if (typeof payload.sub !== 'string' || !payload.sub) {
+    throw new Error('Invalid App Check subject');
+  }
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
+    throw new Error('App Check token expired');
+  }
 }
 
 async function authenticateRequest(
@@ -265,6 +437,31 @@ async function authenticateRequest(
     };
   }
 
+  const appCheckHeader =
+    headers['x-firebase-appcheck'] || headers['X-Firebase-AppCheck'] || '';
+
+  if (ENFORCE_APP_CHECK && !appCheckHeader) {
+    return {
+      errorResponse: {
+        status: 401,
+        body: { error: 'App verification required.' },
+      },
+    };
+  }
+
+  if (appCheckHeader) {
+    try {
+      await verifyFirebaseAppCheckToken(appCheckHeader.trim());
+    } catch {
+      return {
+        errorResponse: {
+          status: 401,
+          body: { error: 'Invalid App Check verification token.' },
+        },
+      };
+    }
+  }
+
   try {
     const user = await verifyFirebaseIdToken(token);
     return { user };
@@ -274,6 +471,39 @@ async function authenticateRequest(
         status: 401,
         body: { error: 'Invalid or expired session. Please sign in again.' },
       },
+    };
+  }
+}
+
+async function assertStoreIsOpen(idToken: string): Promise<ApiResponseOutput | null> {
+  try {
+    const res = await fetch(`${FIRESTORE_DOC_BASE}/settings/general`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (res.status === 404) {
+      return null;
+    }
+    if (!res.ok) {
+      return {
+        status: 503,
+        body: { error: 'Unable to verify canteen availability. Please try again.' },
+      };
+    }
+    const doc = (await res.json()) as { fields?: Record<string, FirestoreFieldValue> };
+    if (doc.fields?.isStoreOpen?.booleanValue === false) {
+      return {
+        status: 403,
+        body: {
+          code: 'STORE_CLOSED',
+          error: 'The canteen is currently closed and not accepting orders.',
+        },
+      };
+    }
+    return null;
+  } catch {
+    return {
+      status: 503,
+      body: { error: 'Unable to verify canteen availability. Please try again.' },
     };
   }
 }
@@ -446,6 +676,10 @@ async function handleRazorpayCreateOrder(
     };
   }
 
+  const dbToken = await getFirestoreAuthToken(user.idToken);
+  const storeClosedError = await assertStoreIsOpen(dbToken);
+  if (storeClosedError) return storeClosedError;
+
   const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
     items?: Array<{ id?: unknown; quantity?: unknown }>;
     customerName?: unknown;
@@ -474,7 +708,7 @@ async function handleRazorpayCreateOrder(
       const resolvedItem = await resolveAuthoritativeOrderLineItem(
         entry.id,
         entry.quantity,
-        user.idToken
+        dbToken
       );
       totalPaise += resolvedItem.unitPricePaise * entry.quantity;
     }
@@ -576,9 +810,10 @@ async function handleRazorpayVerifyPayment(
     return { status: 403, body: { error: 'Order ownership mismatch.' } };
   }
 
+  const dbToken = await getFirestoreAuthToken(user.idToken);
   if (
     verifiedPaymentIds.has(paymentId) ||
-    (await hasExistingTransactionForUser(user.uid, paymentId, user.idToken))
+    (await hasExistingTransactionForUser(user.uid, paymentId, dbToken))
   ) {
     return { status: 409, body: { error: 'This payment has already been processed.' } };
   }
@@ -691,12 +926,22 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
   const transactionId =
     typeof body.transactionId === 'string' ? body.transactionId.trim().slice(0, 128) : '';
 
+  const saToken = await getServiceAccountAccessToken();
+  const usingServiceAccount = Boolean(saToken);
+  const dbToken = saToken || user.idToken;
+  const storeClosedError = await assertStoreIsOpen(dbToken);
+  if (storeClosedError) return storeClosedError;
+
   if (!slotId || slotId.length > 64 || !/^[a-zA-Z0-9_\-:.]+$/.test(slotId)) {
     return { status: 400, body: { error: 'Invalid pickup time slot.' } };
   }
   const slotDate = new Date(scheduledTimeIso || slotId);
-  if (Number.isNaN(slotDate.getTime()) || slotDate.getTime() < Date.now() - 5 * 60 * 1000) {
-    return { status: 400, body: { error: 'Cannot book past pickup time slots.' } };
+  if (
+    Number.isNaN(slotDate.getTime()) ||
+    slotDate.getTime() < Date.now() - 5 * 60 * 1000 ||
+    slotDate.getTime() > Date.now() + 7 * 24 * 60 * 60 * 1000
+  ) {
+    return { status: 400, body: { error: 'Pickup time slot must be between now and 7 days ahead.' } };
   }
   if (!customerName) {
     return { status: 400, body: { error: 'Customer name is required.' } };
@@ -729,7 +974,7 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
       const resolved = await resolveAuthoritativeOrderLineItem(
         entry.id,
         entry.quantity,
-        user.idToken
+        dbToken
       );
       resolvedItems.push(resolved);
     }
@@ -765,7 +1010,7 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
       return { status: 400, body: { error: 'Missing Razorpay payment confirmation.' } };
     }
 
-    if (await hasExistingTransactionForUser(user.uid, razorpayPaymentId, user.idToken)) {
+    if (await hasExistingTransactionForUser(user.uid, razorpayPaymentId, dbToken)) {
       return {
         status: 409,
         body: { error: 'An order for this payment has already been created.' },
@@ -795,7 +1040,7 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
     if (!/^\d{12}$/.test(transactionId)) {
       return { status: 400, body: { error: 'Valid 12-digit UPI UTR is required.' } };
     }
-    if (await hasExistingTransactionForUser(user.uid, transactionId, user.idToken)) {
+    if (await hasExistingTransactionForUser(user.uid, transactionId, dbToken)) {
       return {
         status: 409,
         body: { error: 'This UPI UTR has already been submitted for an order.' },
@@ -809,7 +1054,7 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
 
   try {
     const slotRes = await fetch(`${FIRESTORE_DOC_BASE}/timeSlots/${encodeURIComponent(slotId)}`, {
-      headers: { Authorization: `Bearer ${user.idToken}` },
+      headers: { Authorization: `Bearer ${dbToken}` },
     });
     if (slotRes.ok) {
       const slotDoc = (await slotRes.json()) as {
@@ -839,7 +1084,7 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
   let existingUserPhone = '';
   try {
     const userRes = await fetch(`${FIRESTORE_DOC_BASE}/users/${encodeURIComponent(user.uid)}`, {
-      headers: { Authorization: `Bearer ${user.idToken}` },
+      headers: { Authorization: `Bearer ${dbToken}` },
     });
     if (userRes.ok) {
       userDocExists = true;
@@ -860,18 +1105,21 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
     // Firestore rules also enforce rate limiting atomically on commit
   }
 
+  const now = new Date();
   const pickupCode = String(crypto.randomInt(1000, 10000));
-  const orderToken = (Math.floor(Date.now() / 1000) % 899) + 101;
   const generatedOrderId = crypto.randomBytes(10).toString('hex');
-  const expireIso = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString();
+  const expireIso = new Date(now.getTime() + 180 * 24 * 60 * 60 * 1000).toISOString();
+  const slotExpireIso = new Date(slotDate.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const counterExpireIso = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
+  const istDateKey = getIstDateKey(now);
   const docPrefix = `projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;
 
-  const writes: Array<Record<string, unknown>> = [];
+  const baseWrites: Array<Record<string, unknown>> = [];
 
   for (const item of resolvedItems) {
     if (item.currentStock !== null && item.dbUpdateTime) {
       const remaining = item.currentStock - item.quantity;
-      writes.push({
+      baseWrites.push({
         update: {
           name: `${docPrefix}/menuItems/${item.menuItemId}`,
           fields: {
@@ -886,7 +1134,7 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
   }
 
   const nextSlotCount = currentSlotOrders + 1;
-  writes.push({
+  baseWrites.push({
     update: {
       name: `${docPrefix}/timeSlots/${slotId}`,
       fields: {
@@ -895,71 +1143,27 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
         maxOrders: { integerValue: String(maxSlotOrders) },
         currentOrders: { integerValue: String(nextSlotCount) },
         status: { stringValue: nextSlotCount >= maxSlotOrders ? 'full' : 'available' },
+        expireAt: { timestampValue: slotExpireIso },
       },
     },
-    updateMask: { fieldPaths: ['id', 'startTime', 'maxOrders', 'currentOrders', 'status'] },
+    updateMask: { fieldPaths: ['id', 'startTime', 'maxOrders', 'currentOrders', 'status', 'expireAt'] },
     currentDocument: slotUpdateTime ? { updateTime: slotUpdateTime } : { exists: false },
   });
 
-  const orderFields: Record<string, FirestoreFieldValue> = {
-    userId: { stringValue: user.uid },
-    userEmail: { stringValue: user.email },
-    customerName: { stringValue: customerName },
-    customerMobile: { stringValue: customerMobile },
-    items: {
-      arrayValue: {
-        values: resolvedItems.map((item) => ({
-          mapValue: {
-            fields: {
-              menuItemId: { stringValue: item.menuItemId },
-              name: { stringValue: item.name },
-              price: { doubleValue: item.price },
-              quantity: { integerValue: String(item.quantity) },
-            },
-          },
-        })),
-      },
-    },
-    totalAmount: { doubleValue: totalAmount },
-    status: { stringValue: 'PENDING' },
-    scheduledTime: { timestampValue: slotDate.toISOString() },
-    slotId: { stringValue: slotId },
-    transactionId: { stringValue: paymentMethod === 'RAZORPAY' ? razorpayPaymentId : transactionId },
-    pickupCode: { stringValue: pickupCode },
-    orderToken: { integerValue: String(orderToken) },
-    paymentMethod: { stringValue: paymentMethod },
-    refundStatus: { stringValue: 'NONE' },
-    expireAt: { timestampValue: expireIso },
-  };
-
-  if (paymentMethod === 'RAZORPAY') {
-    orderFields.razorpayOrderId = { stringValue: razorpayOrderId };
-    orderFields.razorpayPaymentId = { stringValue: razorpayPaymentId };
-    orderFields.paymentVerified = { booleanValue: paymentVerified };
-  }
-
-  if (cookingNote) {
-    orderFields.cookingNote = { stringValue: cookingNote };
-  }
-
-  writes.push({
-    update: {
-      name: `${docPrefix}/orders/${generatedOrderId}`,
-      fields: orderFields,
-    },
-    updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
-    currentDocument: { exists: false },
-  });
-
   if (userDocExists) {
-    writes.push({
-      transform: {
-        document: `${docPrefix}/users/${user.uid}`,
-        fieldTransforms: [{ fieldPath: 'lastOrderTime', setToServerValue: 'REQUEST_TIME' }],
+    baseWrites.push({
+      update: {
+        name: `${docPrefix}/users/${user.uid}`,
+        fields: {
+          lastOrderId: { stringValue: generatedOrderId },
+        },
       },
+      updateMask: { fieldPaths: ['lastOrderId'] },
+      updateTransforms: [{ fieldPath: 'lastOrderTime', setToServerValue: 'REQUEST_TIME' }],
+      currentDocument: { exists: true },
     });
   } else {
-    writes.push({
+    baseWrites.push({
       update: {
         name: `${docPrefix}/users/${user.uid}`,
         fields: {
@@ -969,6 +1173,7 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
           role: { stringValue: 'USER' },
           verified: { booleanValue: true },
           phone: { stringValue: customerMobile },
+          lastOrderId: { stringValue: generatedOrderId },
         },
       },
       updateTransforms: [
@@ -979,31 +1184,149 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
     });
   }
 
-  try {
-    const commitRes = await fetch(`${FIRESTORE_DOC_BASE}:commit`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${user.idToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ writes }),
-    });
+  const shardOffset = crypto.randomInt(0, 10);
+  let lastOrderToken = 101;
+  let lastCommitStatus = 500;
+  let lastCommitErrText = '';
 
-    if (!commitRes.ok) {
-      const errText = await commitRes.text();
-      if (
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const shard = (shardOffset + attempt * 3) % 10;
+      const counterId = getIstDailyCounterId(now, shard);
+      let nextCounterCount = 1;
+      let counterUpdateTime: string | undefined;
+
+      try {
+        const counterRes = await fetch(
+          `${FIRESTORE_DOC_BASE}/dailyCounters/${encodeURIComponent(counterId)}`,
+          { headers: { Authorization: `Bearer ${dbToken}` } }
+        );
+        if (counterRes.ok) {
+          const counterDoc = (await counterRes.json()) as {
+            updateTime?: string;
+            fields?: Record<string, FirestoreFieldValue>;
+          };
+          counterUpdateTime = counterDoc.updateTime;
+          const existingCount = Number(
+            counterDoc.fields?.count?.integerValue ?? counterDoc.fields?.count?.doubleValue ?? 0
+          );
+          nextCounterCount = Math.max(1, existingCount + 1);
+        }
+      } catch {
+        nextCounterCount = 1;
+      }
+
+      const orderToken = computeShardedDailyToken(shard, nextCounterCount);
+      lastOrderToken = orderToken;
+
+      const orderFields: Record<string, FirestoreFieldValue> = {
+        userId: { stringValue: user.uid },
+        userEmail: { stringValue: user.email },
+        customerName: { stringValue: customerName },
+        customerMobile: { stringValue: customerMobile },
+        items: {
+          arrayValue: {
+            values: resolvedItems.map((item) => ({
+              mapValue: {
+                fields: {
+                  menuItemId: { stringValue: item.menuItemId },
+                  name: { stringValue: item.name },
+                  price: { doubleValue: item.price },
+                  quantity: { integerValue: String(item.quantity) },
+                },
+              },
+            })),
+          },
+        },
+        totalAmount: { doubleValue: totalAmount },
+        status: { stringValue: 'PENDING' },
+        scheduledTime: { timestampValue: slotDate.toISOString() },
+        slotId: { stringValue: slotId },
+        transactionId: { stringValue: paymentMethod === 'RAZORPAY' ? razorpayPaymentId : transactionId },
+        pickupCode: { stringValue: pickupCode },
+        orderToken: { integerValue: String(orderToken) },
+        paymentMethod: { stringValue: paymentMethod },
+        refundStatus: { stringValue: 'NONE' },
+        expireAt: { timestampValue: expireIso },
+      };
+
+      if (paymentMethod === 'RAZORPAY') {
+        orderFields.razorpayOrderId = { stringValue: razorpayOrderId };
+        orderFields.razorpayPaymentId = { stringValue: razorpayPaymentId };
+        if (usingServiceAccount) {
+          orderFields.paymentVerified = { booleanValue: paymentVerified };
+        }
+      }
+
+      if (cookingNote) {
+        orderFields.cookingNote = { stringValue: cookingNote };
+      }
+
+      const counterWrite: Record<string, unknown> = {
+        update: {
+          name: `${docPrefix}/dailyCounters/${counterId}`,
+          fields: {
+            dateKey: { stringValue: istDateKey },
+            shard: { integerValue: String(shard) },
+            count: { integerValue: String(nextCounterCount) },
+            expireAt: { timestampValue: counterExpireIso },
+          },
+        },
+        updateMask: { fieldPaths: ['dateKey', 'shard', 'count', 'expireAt'] },
+        currentDocument: counterUpdateTime ? { updateTime: counterUpdateTime } : { exists: false },
+      };
+
+      const orderWrite: Record<string, unknown> = {
+        update: {
+          name: `${docPrefix}/orders/${generatedOrderId}`,
+          fields: orderFields,
+        },
+        updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+        currentDocument: { exists: false },
+      };
+
+      const writes = [...baseWrites, counterWrite, orderWrite];
+
+      const commitRes = await fetch(`${FIRESTORE_DOC_BASE}:commit`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${dbToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ writes }),
+      });
+
+      if (commitRes.ok) {
+        lastCommitStatus = 200;
+        break;
+      }
+
+      lastCommitStatus = commitRes.status;
+      lastCommitErrText = await commitRes.text();
+      const isConflict =
         commitRes.status === 409 ||
-        errText.includes('FAILED_PRECONDITION') ||
-        errText.includes('ABORTED')
+        lastCommitErrText.includes('FAILED_PRECONDITION') ||
+        lastCommitErrText.includes('ABORTED');
+
+      if (!isConflict || attempt === 2) {
+        break;
+      }
+    }
+
+    if (lastCommitStatus !== 200) {
+      if (
+        lastCommitStatus === 409 ||
+        lastCommitErrText.includes('FAILED_PRECONDITION') ||
+        lastCommitErrText.includes('ABORTED')
       ) {
         return {
           status: 409,
           body: { error: 'Menu stock or pickup slot just updated. Please review and try again.' },
         };
       }
-      const compactErr = errText.replace(/\s+/g, ' ').slice(0, 600);
-      console.error(`Firestore order commit failed (${commitRes.status}): ${compactErr}`);
-      if (commitRes.status === 403 || errText.includes('PERMISSION_DENIED')) {
+      const compactErr = lastCommitErrText.replace(/\s+/g, ' ').slice(0, 600);
+      console.error(`Firestore order commit failed (${lastCommitStatus}): ${compactErr}`);
+      if (lastCommitStatus === 403 || lastCommitErrText.includes('PERMISSION_DENIED')) {
         return {
           status: 403,
           body: {
@@ -1018,13 +1341,15 @@ async function handleOrderCreate(user: VerifiedUser, rawBody: unknown): Promise<
       };
     }
 
+    const orderToken = lastOrderToken;
+
     if (userDocExists && existingUserPhone !== customerMobile) {
       fetch(
         `${FIRESTORE_DOC_BASE}/users/${encodeURIComponent(user.uid)}?updateMask.fieldPaths=phone`,
         {
           method: 'PATCH',
           headers: {
-            Authorization: `Bearer ${user.idToken}`,
+            Authorization: `Bearer ${dbToken}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
@@ -1068,8 +1393,9 @@ async function handleOrderCancel(
   }
 
   try {
+    const dbToken = await getFirestoreAuthToken(user.idToken);
     const orderRes = await fetch(`${FIRESTORE_DOC_BASE}/orders/${encodeURIComponent(orderId)}`, {
-      headers: { Authorization: `Bearer ${user.idToken}` },
+      headers: { Authorization: `Bearer ${dbToken}` },
     });
 
     if (!orderRes.ok) {
@@ -1093,6 +1419,17 @@ async function handleOrderCancel(
     }
 
     const currentStatus = fields.status?.stringValue || '';
+    if (currentStatus === 'CANCELLED') {
+      return {
+        status: 200,
+        body: {
+          cancelled: true,
+          alreadyCancelled: true,
+          refundStatus: fields.refundStatus?.stringValue || 'PENDING',
+        },
+      };
+    }
+
     if (currentStatus !== 'PENDING' && currentStatus !== 'CONFIRMED') {
       return {
         status: 409,
@@ -1122,6 +1459,17 @@ async function handleOrderCancel(
         updateMask: { fieldPaths: ['status', 'cancellationReason', 'refundStatus'] },
         currentDocument: orderDoc.updateTime ? { updateTime: orderDoc.updateTime } : { exists: true },
       },
+      {
+        update: {
+          name: `${docPrefix}/users/${user.uid}`,
+          fields: {
+            lastCancelledOrderId: { stringValue: orderId },
+          },
+        },
+        updateMask: { fieldPaths: ['lastCancelledOrderId'] },
+        updateTransforms: [{ fieldPath: 'lastCancelTime', setToServerValue: 'REQUEST_TIME' }],
+        currentDocument: { exists: true },
+      },
     ];
 
     for (const itemVal of rawItems) {
@@ -1134,7 +1482,7 @@ async function handleOrderCancel(
         const itemRes = await fetch(
           `${FIRESTORE_DOC_BASE}/menuItems/${encodeURIComponent(menuItemId)}`,
           {
-            headers: { Authorization: `Bearer ${user.idToken}` },
+            headers: { Authorization: `Bearer ${dbToken}` },
           }
         );
         if (itemRes.ok) {
@@ -1168,7 +1516,7 @@ async function handleOrderCancel(
         const slotRes = await fetch(
           `${FIRESTORE_DOC_BASE}/timeSlots/${encodeURIComponent(slotId)}`,
           {
-            headers: { Authorization: `Bearer ${user.idToken}` },
+            headers: { Authorization: `Bearer ${dbToken}` },
           }
         );
         if (slotRes.ok) {
@@ -1181,7 +1529,7 @@ async function handleOrderCancel(
             slotDoc.fields?.maxOrders?.integerValue || DEFAULT_MAX_ORDERS_PER_SLOT
           );
           const nextOrders = Math.max(0, currentOrders - 1);
-          if (slotDoc.updateTime) {
+          if (slotDoc.updateTime && nextOrders < currentOrders) {
             writes.push({
               update: {
                 name: `${docPrefix}/timeSlots/${slotId}`,
@@ -1205,7 +1553,7 @@ async function handleOrderCancel(
     const commitRes = await fetch(`${FIRESTORE_DOC_BASE}:commit`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${user.idToken}`,
+        Authorization: `Bearer ${dbToken}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ writes }),
@@ -1214,6 +1562,38 @@ async function handleOrderCancel(
     if (!commitRes.ok) {
       const errText = await commitRes.text();
       console.error('Order cancel commit error:', commitRes.status, errText);
+
+      // Race check: re-read order to distinguish concurrent double-cancel (idempotent) from kitchen transition
+      try {
+        const latestRes = await fetch(`${FIRESTORE_DOC_BASE}/orders/${encodeURIComponent(orderId)}`, {
+          headers: { Authorization: `Bearer ${dbToken}` },
+        });
+        if (latestRes.ok) {
+          const latestDoc = (await latestRes.json()) as { fields?: Record<string, FirestoreFieldValue> };
+          const latestStatus = latestDoc.fields?.status?.stringValue || '';
+          if (latestStatus === 'CANCELLED') {
+            return {
+              status: 200,
+              body: {
+                cancelled: true,
+                alreadyCancelled: true,
+                refundStatus: latestDoc.fields?.refundStatus?.stringValue || refundStatus,
+              },
+            };
+          }
+          if (latestStatus && latestStatus !== 'PENDING' && latestStatus !== 'CONFIRMED') {
+            return {
+              status: 409,
+              body: {
+                error: 'Order was just moved into preparation by the kitchen and can no longer be cancelled.',
+              },
+            };
+          }
+        }
+      } catch {
+        // Ignore re-read errors
+      }
+
       return {
         status: 409,
         body: { error: 'Order status changed concurrently. Please refresh and try again.' },

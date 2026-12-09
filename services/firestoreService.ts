@@ -19,10 +19,16 @@ import {
   startAfter,
   serverTimestamp
 } from 'firebase/firestore';
-import { db, auth } from '../firebase';
+import { db, auth, getAppCheckHeader } from '../firebase';
 import { MenuItem, Order, OrderStatus, TimeSlot, ProductCategory, UserProfile } from '../types';
 import { MAX_ORDERS_PER_SLOT } from '../constants';
 import { AITS_DEFAULT_MENU_DATA } from '../data/defaultMenu';
+import {
+  getIstDateKey,
+  getIstStartOfDay,
+  getIstDailyCounterId,
+  computeShardedDailyToken,
+} from '../utils/istTime';
 
 const API_BASE = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || '')
   .trim()
@@ -258,7 +264,13 @@ export const ensureSlotExists = async (slotId: string, startTime: Date) => {
 
 export const getTimeSlotStatuses = async (): Promise<Record<string, TimeSlot>> => {
   try {
-    const q = query(collection(db, 'timeSlots'), limit(60));
+    const startOfIstToday = Timestamp.fromDate(getIstStartOfDay());
+    const q = query(
+      collection(db, 'timeSlots'),
+      where('startTime', '>=', startOfIstToday),
+      orderBy('startTime', 'asc'),
+      limit(80)
+    );
     const snapshot = await getDocs(q);
     const map: Record<string, TimeSlot> = {};
     for (const d of snapshot.docs) {
@@ -316,27 +328,43 @@ async function createUpiOrderViaFirestoreTransaction(
     }
   }
 
+  const now = new Date();
   const orderId = generateOrderDocId();
   const pickupCode = generatePickupOtp();
-  const orderToken = (Math.floor(Date.now() / 1000) % 899) + 101;
-  const expireAt = Timestamp.fromDate(new Date(Date.now() + 180 * 24 * 60 * 60 * 1000));
+  const istDateKey = getIstDateKey(now);
+  const shard =
+    typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
+      ? crypto.getRandomValues(new Uint32Array(1))[0] % 10
+      : Math.floor(Math.random() * 10);
+  const counterId = getIstDailyCounterId(now, shard);
+  const expireAt = Timestamp.fromDate(new Date(now.getTime() + 180 * 24 * 60 * 60 * 1000));
+  const slotExpireAt = Timestamp.fromDate(new Date(slotDate.getTime() + 7 * 24 * 60 * 60 * 1000));
+  const counterExpireAt = Timestamp.fromDate(new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000));
   const cleanNote = cookingNote ? cookingNote.trim().slice(0, 200) : '';
 
   await runTransaction(db, async (transaction) => {
+    const settingsRef = doc(db, 'settings', 'general');
     const userRef = doc(db, 'users', userId);
     const slotRef = doc(db, 'timeSlots', slotId);
+    const counterRef = doc(db, 'dailyCounters', counterId);
     const itemRefs = items.map((item) => ({
       item,
-      qty: quantities[item.id] || 1,
+      qty: Math.max(1, Math.min(50, Math.round(Number(quantities[item.id]) || 1))),
       ref: doc(db, 'menuItems', item.id),
     }));
 
     // Read all documents BEFORE any writes
-    const [userSnap, slotSnap, ...itemSnaps] = await Promise.all([
+    const [settingsSnap, userSnap, slotSnap, counterSnap, ...itemSnaps] = await Promise.all([
+      transaction.get(settingsRef),
       transaction.get(userRef),
       transaction.get(slotRef),
+      transaction.get(counterRef),
       ...itemRefs.map((entry) => transaction.get(entry.ref)),
     ]);
+
+    if (settingsSnap.exists() && settingsSnap.data()?.isStoreOpen === false) {
+      throw new Error('The canteen is currently offline and not accepting orders.');
+    }
 
     if (userSnap.exists()) {
       const lastOrderTs = userSnap.data()?.lastOrderTime as Timestamp | undefined;
@@ -421,9 +449,22 @@ async function createUpiOrderViaFirestoreTransaction(
         maxOrders,
         currentOrders: nextSlotCount,
         status: nextSlotCount >= maxOrders ? 'full' : 'available',
+        expireAt: slotExpireAt,
       },
       { merge: true }
     );
+
+    // 2b. Increment sharded IST daily token counter
+    const nextCounterCount = counterSnap.exists()
+      ? Math.max(1, Number(counterSnap.data()?.count || 0) + 1)
+      : 1;
+    const orderToken = computeShardedDailyToken(shard, nextCounterCount);
+    transaction.set(counterRef, {
+      dateKey: istDateKey,
+      shard,
+      count: nextCounterCount,
+      expireAt: counterExpireAt,
+    });
 
     // 3. Create order document
     const orderPayload: Record<string, unknown> = {
@@ -458,6 +499,7 @@ async function createUpiOrderViaFirestoreTransaction(
     if (userSnap.exists()) {
       transaction.update(userRef, {
         lastOrderTime: serverTimestamp(),
+        lastOrderId: orderId,
         phone: cleanMobile,
       });
     } else {
@@ -470,6 +512,7 @@ async function createUpiOrderViaFirestoreTransaction(
         phone: cleanMobile,
         createdAt: serverTimestamp(),
         lastOrderTime: serverTimestamp(),
+        lastOrderId: orderId,
       });
     }
   });
@@ -495,13 +538,19 @@ export const createOrder = async (
   if (slotDate < new Date(Date.now() - 5 * 60 * 1000)) {
     throw new Error('Cannot book past time slots');
   }
+  if (slotDate > new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)) {
+    throw new Error('Cannot book slots more than 7 days in advance');
+  }
 
   const currentUser = auth.currentUser;
   if (!currentUser) {
     throw new Error('Please sign in again to complete your order.');
   }
 
-  const idToken = await currentUser.getIdToken();
+  const [idToken, appCheckHeaders] = await Promise.all([
+    currentUser.getIdToken(),
+    getAppCheckHeader(),
+  ]);
   let response: Response | null = null;
   let isJson = false;
   let payload: { orderId?: string; error?: string } = {};
@@ -512,6 +561,7 @@ export const createOrder = async (
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
+        ...appCheckHeaders,
       },
       body: JSON.stringify({
         items: items.map((item) => ({
@@ -588,7 +638,10 @@ export const cancelUserOrder = async (
     throw new Error('Please sign in again to cancel your order.');
   }
 
-  const idToken = await currentUser.getIdToken();
+  const [idToken, appCheckHeaders] = await Promise.all([
+    currentUser.getIdToken(),
+    getAppCheckHeader(),
+  ]);
   let response: Response | null = null;
   let isJson = false;
   let payload: {
@@ -603,6 +656,7 @@ export const cancelUserOrder = async (
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
+        ...appCheckHeaders,
       },
       body: JSON.stringify({ reason }),
     });
@@ -616,7 +670,7 @@ export const cancelUserOrder = async (
   }
 
   if (!response || response.status === 404 || response.status === 405 || !isJson) {
-    await cancelOrderWithReason(orderId, reason, 'PENDING');
+    await cancelOrderWithReason(orderId, reason, 'PENDING', { requireCustomerPrePrep: true });
     return { cancelled: true, refundStatus: 'PENDING' };
   }
 
@@ -732,14 +786,10 @@ export const getPaginatedOrders = async (
   let q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(50));
   
   if (dateRange === 'today') {
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-    q = query(q, where('createdAt', '>=', Timestamp.fromDate(startOfDay)));
+    q = query(q, where('createdAt', '>=', Timestamp.fromDate(getIstStartOfDay())));
   } else if (dateRange === 'week') {
-    const startOfWeek = new Date();
-    startOfWeek.setDate(startOfWeek.getDate() - 7);
-    startOfWeek.setHours(0, 0, 0, 0);
-    q = query(q, where('createdAt', '>=', Timestamp.fromDate(startOfWeek)));
+    const startOfIstWeek = new Date(getIstStartOfDay().getTime() - 7 * 24 * 60 * 60 * 1000);
+    q = query(q, where('createdAt', '>=', Timestamp.fromDate(startOfIstWeek)));
   }
 
   if (lastDoc) {
@@ -764,7 +814,8 @@ export const updateOrderStatus = async (orderId: string, status: OrderStatus) =>
 export const cancelOrderWithReason = async (
   orderId: string,
   reason: string,
-  refundStatus: 'NONE' | 'PENDING' | 'REFUNDED' = 'PENDING'
+  refundStatus: 'NONE' | 'PENDING' | 'REFUNDED' = 'PENDING',
+  options?: { requireCustomerPrePrep?: boolean }
 ) => {
   await runTransaction(db, async (transaction) => {
     const orderRef = doc(db, 'orders', orderId);
@@ -775,11 +826,22 @@ export const cancelOrderWithReason = async (
     }
 
     const orderData = orderSnap.data() as Order;
-    if (orderData.status === OrderStatus.CANCELLED || orderData.status === OrderStatus.COMPLETED) {
-      throw new Error('Order is already finalized');
+    if (orderData.status === OrderStatus.CANCELLED) {
+      // Idempotent retry: never restore stock or decrement slot capacity twice
+      return;
+    }
+    if (orderData.status === OrderStatus.COMPLETED) {
+      throw new Error('Order is already completed');
+    }
+    if (
+      options?.requireCustomerPrePrep &&
+      orderData.status !== OrderStatus.PENDING &&
+      orderData.status !== OrderStatus.CONFIRMED
+    ) {
+      throw new Error('Orders already in preparation or ready cannot be cancelled online.');
     }
 
-    // Read all menuItems and slot BEFORE any writes
+    // Read all menuItems, slot, and user doc BEFORE any writes
     const itemRefsAndQty: Array<{ ref: ReturnType<typeof doc>; qty: number }> = [];
     for (const item of orderData.items || []) {
       if (item.menuItemId && !item.menuItemId.startsWith('mock')) {
@@ -790,16 +852,22 @@ export const cancelOrderWithReason = async (
       }
     }
 
-    const itemSnaps = await Promise.all(
-      itemRefsAndQty.map(async (entry) => ({
-        ref: entry.ref,
-        qty: entry.qty,
-        snap: await transaction.get(entry.ref),
-      }))
-    );
+    const userUid = auth.currentUser?.uid || orderData.userId;
+    const userRef = userUid ? doc(db, 'users', userUid) : null;
+
+    const [itemSnaps, slotSnap, userSnap] = await Promise.all([
+      Promise.all(
+        itemRefsAndQty.map(async (entry) => ({
+          ref: entry.ref,
+          qty: entry.qty,
+          snap: await transaction.get(entry.ref),
+        }))
+      ),
+      orderData.slotId ? transaction.get(doc(db, 'timeSlots', orderData.slotId)) : Promise.resolve(null),
+      userRef ? transaction.get(userRef) : Promise.resolve(null),
+    ]);
 
     const slotRef = orderData.slotId ? doc(db, 'timeSlots', orderData.slotId) : null;
-    const slotSnap = slotRef ? await transaction.get(slotRef) : null;
 
     // Writes: 1. Mark order cancelled
     transaction.update(orderRef, {
@@ -808,7 +876,15 @@ export const cancelOrderWithReason = async (
       refundStatus,
     });
 
-    // Writes: 2. Restore finite stock counts
+    // Writes: 2. Record atomic cancel proof on owner's user doc for Firestore rule verification
+    if (userRef && userSnap && userSnap.exists() && userUid === orderData.userId) {
+      transaction.update(userRef, {
+        lastCancelTime: serverTimestamp(),
+        lastCancelledOrderId: orderId,
+      });
+    }
+
+    // Writes: 3. Restore finite stock counts
     for (const { ref, qty, snap } of itemSnaps) {
       if (snap.exists() && qty > 0) {
         const data = snap.data();
@@ -822,15 +898,18 @@ export const cancelOrderWithReason = async (
       }
     }
 
-    // Writes: 3. Free pickup slot capacity
+    // Writes: 4. Free pickup slot capacity
     if (slotRef && slotSnap && slotSnap.exists()) {
       const slotData = slotSnap.data() as TimeSlot;
-      const nextCount = Math.max(0, (slotData.currentOrders || 0) - 1);
+      const currentOrders = Number(slotData.currentOrders || 0);
+      const nextCount = Math.max(0, currentOrders - 1);
       const maxOrders = slotData.maxOrders || MAX_ORDERS_PER_SLOT;
-      transaction.update(slotRef, {
-        currentOrders: nextCount,
-        status: nextCount >= maxOrders ? 'full' : 'available',
-      });
+      if (nextCount < currentOrders) {
+        transaction.update(slotRef, {
+          currentOrders: nextCount,
+          status: nextCount >= maxOrders ? 'full' : 'available',
+        });
+      }
     }
   });
 

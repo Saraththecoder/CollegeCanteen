@@ -8,6 +8,8 @@
     "start": "node server.ts",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "test": "tsx --test tests/securityAndConcurrency.test.ts",
+    "test:rules": "firebase emulators:exec --only firestore \"node --test tests/firestore.rules.test.mjs\"",
     "deploy": "npm run build && firebase deploy",
     "cap:sync": "npm run build && npx cap sync android",
     "cap:open": "npx cap open android"
@@ -32,6 +34,7 @@
   "devDependencies": {
     "@capacitor/android": "^8.5.3",
     "@capacitor/cli": "^8.5.3",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@types/qrcode.react": "^1.0.2",
     "@types/react": "^18.2.56",
     "@types/react-dom": "^18.2.19",

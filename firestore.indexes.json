@@ -5,6 +5,16 @@
       "collectionGroup": "orders",
       "fieldPath": "expireAt",
       "ttl": true
+    },
+    {
+      "collectionGroup": "timeSlots",
+      "fieldPath": "expireAt",
+      "ttl": true
+    },
+    {
+      "collectionGroup": "dailyCounters",
+      "fieldPath": "expireAt",
+      "ttl": true
     }
   ]
 }

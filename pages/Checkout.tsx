@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from '../contexts/AuthContext';
 import { createOrder, getTimeSlotStatuses } from '../services/firestoreService';
 import { generateTimeSlots, formatTime, formatPrice } from '../utils/formatters';
+import { getIstSlotId } from '../utils/istTime';
 import { ROUTES, MAX_ORDERS_PER_SLOT } from '../constants';
 import { TimeSlot } from '../types';
 import { ArrowLeft, QrCode, AlertCircle, CreditCard, RefreshCw, Check, ChevronDown, ChevronUp, Zap } from 'lucide-react';
@@ -136,7 +137,7 @@ export const Checkout: React.FC = () => {
     const safeNote = orderNote.trim() ? sanitizeInput(orderNote.trim().slice(0, 200)) : '';
 
     try {
-      const slotId = selectedSlot.toISOString();
+      const slotId = getIstSlotId(selectedSlot);
       const createdOrderId = await createOrder(
         user.uid,
         user.email,
@@ -192,7 +193,8 @@ export const Checkout: React.FC = () => {
 
   const handlePickNextAvailableSlot = () => {
     const firstOpen = slots.find((slot) => {
-      const slotInfo = slotStatuses[slot.toISOString()];
+      const slotId = getIstSlotId(slot);
+      const slotInfo = slotStatuses[slotId] || slotStatuses[slot.toISOString()];
       const maxOrders = slotInfo?.maxOrders || MAX_ORDERS_PER_SLOT;
       const currentOrders = slotInfo?.currentOrders || 0;
       const remaining = Math.max(0, maxOrders - currentOrders);
@@ -449,16 +451,17 @@ export const Checkout: React.FC = () => {
                    <div className={`grid grid-cols-2 min-[380px]:grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-3 p-1 transition-colors rounded-sm ${fieldErrors.slot ? 'bg-red-50 dark:bg-red-900/10 border border-dashed border-red-500/50' : ''}`}>
                      {slots.map((slot) => {
                        const slotIso = slot.toISOString();
-                       const slotInfo = slotStatuses[slotIso];
+                       const slotId = getIstSlotId(slot);
+                       const slotInfo = slotStatuses[slotId] || slotStatuses[slotIso];
                        const maxOrders = slotInfo?.maxOrders || MAX_ORDERS_PER_SLOT;
                        const currentOrders = slotInfo?.currentOrders || 0;
                        const remaining = Math.max(0, maxOrders - currentOrders);
                        const isFull = slotInfo?.status === 'full' || slotInfo?.status === 'closed' || remaining <= 0;
-                       const isSelected = selectedSlot?.toISOString() === slotIso;
+                       const isSelected = selectedSlot ? getIstSlotId(selectedSlot) === slotId : false;
 
                        return (
                          <button
-                           key={slotIso}
+                           key={slotId}
                            type="button"
                            disabled={isFull}
                            onClick={() => {

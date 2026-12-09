@@ -1,4 +1,4 @@
-import { auth } from '../firebase';
+import { auth, getAppCheckHeader } from '../firebase';
 import { MenuItem } from '../types';
 
 export interface RazorpayConfigResponse {
@@ -121,10 +121,14 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   if (!currentUser) {
     throw new Error('Please sign in to continue with Razorpay payment.');
   }
-  const idToken = await currentUser.getIdToken();
+  const [idToken, appCheckHeaders] = await Promise.all([
+    currentUser.getIdToken(),
+    getAppCheckHeader(),
+  ]);
   return {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${idToken}`,
+    ...appCheckHeaders,
   };
 }
 

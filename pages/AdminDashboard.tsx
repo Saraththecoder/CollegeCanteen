@@ -15,7 +15,7 @@ import {
   cleanupDuplicateMenuItems
 } from '../services/firestoreService';
 import { Order, OrderStatus, MenuItem, ProductCategory, UserProfile } from '../types';
-import { formatTime, formatPrice } from '../utils/formatters';
+import { formatTime, formatDate, formatPrice } from '../utils/formatters';
 import { soundService } from '../utils/sound';
 import { KitchenKOTModal } from '../components/KitchenKOTModal';
 import { HandoverVerificationModal } from '../components/HandoverVerificationModal';
@@ -1013,7 +1013,7 @@ export const AdminDashboard: React.FC = () => {
                 <div className="min-w-0">
                   <h3 className="font-bold text-base sm:text-lg text-black dark:text-white break-words">{u.displayName}</h3>
                   <p className="text-gray-500 text-xs sm:text-sm font-mono mt-1 break-all">{u.email}</p>
-                  <p className="text-gray-400 text-xs mt-2">Joined: {u.createdAt?.toDate().toLocaleDateString()}</p>
+                  <p className="text-gray-400 text-xs mt-2">Joined: {u.createdAt ? formatDate(u.createdAt) : 'N/A'}</p>
                 </div>
                 <button
                   onClick={async () => {

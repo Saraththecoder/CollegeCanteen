@@ -24,10 +24,23 @@ service cloud.firestore {
 
     function isAdmin() {
       return isAuthenticated() && (
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'ADMIN' ||
         (request.auth.token.email == 'admin@canteen.com' && request.auth.token.email_verified == true) ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN')
       );
+    }
+
+    function isStoreCurrentlyOpen() {
+      let settingsPath = /databases/$(database)/documents/settings/general;
+      return !exists(settingsPath) || get(settingsPath).data.isStoreOpen == true;
+    }
+
+    function isValidFutureSlotTime(ts) {
+      return ts is timestamp &&
+             ts >= request.time - duration.value(5, 'm') &&
+             ts <= request.time + duration.value(7, 'd');
     }
 
     function isValidId(id) {
@@ -63,7 +76,7 @@ service cloud.firestore {
 
     function isValidUserPayload(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role']) &&
-             data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'verified', 'favorites', 'phone', 'createdAt', 'lastOrderTime']) &&
+             data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'verified', 'favorites', 'phone', 'createdAt', 'lastOrderTime', 'lastOrderId', 'lastCancelTime', 'lastCancelledOrderId']) &&
              data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
              data.email is string && data.email.size() <= 254 &&
              data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100 &&
@@ -90,11 +103,12 @@ service cloud.firestore {
 
     function isValidTimeSlotPayload(data) {
       return data.keys().hasAll(['id', 'maxOrders', 'currentOrders', 'status']) &&
-             data.keys().hasOnly(['id', 'startTime', 'maxOrders', 'currentOrders', 'status']) &&
+             data.keys().hasOnly(['id', 'startTime', 'maxOrders', 'currentOrders', 'status', 'expireAt']) &&
              isValidSlotId(data.id) &&
              data.maxOrders is int && data.maxOrders > 0 && data.maxOrders <= 500 &&
              data.currentOrders is int && data.currentOrders >= 0 && data.currentOrders <= data.maxOrders &&
-             data.status in ['available', 'full', 'closed'];
+             data.status in ['available', 'full', 'closed'] &&
+             (!('expireAt' in data) || data.expireAt is timestamp);
     }
 
     function isValidOrderPayload(data) {
@@ -154,7 +168,16 @@ service cloud.firestore {
                        incoming().uid == request.auth.uid &&
                        incoming().role == 'USER' &&
                        incoming().verified == true &&
-                       (!('lastOrderTime' in incoming()) || incoming().lastOrderTime == request.time);
+                       (!('lastOrderTime' in incoming()) || (
+                         incoming().lastOrderTime == request.time &&
+                         'lastOrderId' in incoming() &&
+                         isValidId(incoming().lastOrderId) &&
+                         !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId)) &&
+                         getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.userId == request.auth.uid
+                       )) &&
+                       (!('lastOrderId' in incoming()) || 'lastOrderTime' in incoming()) &&
+                       !('lastCancelTime' in incoming()) &&
+                       !('lastCancelledOrderId' in incoming());
 
       allow update: if isAuthenticated() &&
                        isValidId(userId) &&
@@ -163,9 +186,23 @@ service cloud.firestore {
                            isOwner(userId) &&
                            incoming().uid == existing().uid &&
                            incoming().role == existing().role && (
-                             (!incoming().diff(existing()).affectedKeys().hasAny(['lastOrderTime', 'verified', 'role', 'uid', 'createdAt'])) ||
-                             (incoming().diff(existing()).affectedKeys().hasOnly(['lastOrderTime', 'phone']) &&
-                              incoming().lastOrderTime == request.time)
+                             (!incoming().diff(existing()).affectedKeys().hasAny(['lastOrderTime', 'lastOrderId', 'lastCancelTime', 'lastCancelledOrderId', 'verified', 'role', 'uid', 'createdAt'])) ||
+                             (incoming().diff(existing()).affectedKeys().hasOnly(['lastOrderTime', 'lastOrderId', 'phone']) &&
+                              'lastOrderTime' in incoming() &&
+                              'lastOrderId' in incoming() &&
+                              incoming().lastOrderTime == request.time &&
+                              isValidId(incoming().lastOrderId) &&
+                              !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId)) &&
+                              getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.userId == request.auth.uid &&
+                              !isRateLimited()) ||
+                             (incoming().diff(existing()).affectedKeys().hasOnly(['lastCancelTime', 'lastCancelledOrderId']) &&
+                              'lastCancelTime' in incoming() &&
+                              'lastCancelledOrderId' in incoming() &&
+                              incoming().lastCancelTime == request.time &&
+                              isValidId(incoming().lastCancelledOrderId) &&
+                              get(/databases/$(database)/documents/orders/$(incoming().lastCancelledOrderId)).data.userId == request.auth.uid &&
+                              get(/databases/$(database)/documents/orders/$(incoming().lastCancelledOrderId)).data.status in ['PENDING', 'CONFIRMED'] &&
+                              getAfter(/databases/$(database)/documents/orders/$(incoming().lastCancelledOrderId)).data.status == 'CANCELLED')
                            )
                          )
                        );
@@ -181,12 +218,27 @@ service cloud.firestore {
       allow list: if true;
       allow create: if isAdmin() && isValidId(itemId) && isValidMenuItemPayload(incoming());
       allow delete: if isAdmin() && isValidId(itemId);
+      // Note: Once FIREBASE_SERVICE_ACCOUNT_JSON is set in your backend env,
+      // non-admin client writes on menuItems/stockCount and timeSlots can be removed completely.
       allow update: if isValidId(itemId) && (
                        (isAdmin() && isValidMenuItemPayload(incoming())) ||
                        (isAuthenticated() &&
                         incoming().diff(existing()).affectedKeys().hasOnly(['stockCount', 'isAvailable']) &&
-                        incoming().isAvailable is bool &&
-                        (incoming().stockCount == null || (incoming().stockCount is int && incoming().stockCount >= 0 && incoming().stockCount <= 10000)))
+                        ('stockCount' in existing()) && existing().stockCount is int &&
+                        incoming().stockCount is int &&
+                        incoming().stockCount >= 0 &&
+                        incoming().stockCount <= 10000 &&
+                        incoming().isAvailable == (incoming().stockCount > 0) &&
+                        incoming().stockCount != existing().stockCount && (
+                          (incoming().stockCount < existing().stockCount &&
+                           incoming().stockCount >= existing().stockCount - 50 &&
+                           getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderTime == request.time &&
+                           existing().price > 0 &&
+                           getAfter(/databases/$(database)/documents/orders/$(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderId)).data.totalAmount >= existing().price * (existing().stockCount - incoming().stockCount)) ||
+                          (incoming().stockCount > existing().stockCount &&
+                           incoming().stockCount <= existing().stockCount + 50 &&
+                           getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastCancelTime == request.time)
+                        ))
                      );
     }
 
@@ -202,8 +254,20 @@ service cloud.firestore {
                        isValidOrderPayload(incoming()) &&
                        incoming().userId == request.auth.uid &&
                        incoming().status == 'PENDING' &&
+                       (!('paymentVerified' in incoming()) || incoming().paymentVerified == false) &&
+                       (!('refundStatus' in incoming()) || incoming().refundStatus == 'NONE') &&
+                       incoming().items[0].menuItemId is string &&
+                       isValidId(incoming().items[0].menuItemId) &&
+                       incoming().items[0].quantity is int &&
+                       incoming().items[0].quantity >= 1 &&
+                       incoming().items[0].quantity <= 50 &&
+                       (!exists(/databases/$(database)/documents/menuItems/$(incoming().items[0].menuItemId)) ||
+                        incoming().totalAmount >= get(/databases/$(database)/documents/menuItems/$(incoming().items[0].menuItemId)).data.price * incoming().items[0].quantity) &&
+                       isStoreCurrentlyOpen() &&
+                       isValidFutureSlotTime(incoming().scheduledTime) &&
                        !isRateLimited() &&
-                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderTime == request.time;
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderTime == request.time &&
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderId == orderId;
 
       allow update: if isAuthenticated() &&
                        isValidId(orderId) &&
@@ -234,11 +298,68 @@ service cloud.firestore {
     match /timeSlots/{slotId} {
       allow get: if isValidSlotId(slotId);
       allow list: if true;
-      allow create, update: if isAuthenticated() &&
-                               isValidSlotId(slotId) &&
-                               isValidTimeSlotPayload(incoming()) &&
-                               incoming().id == slotId;
+      allow create: if isValidSlotId(slotId) &&
+                       isValidTimeSlotPayload(incoming()) &&
+                       incoming().id == slotId && (
+                         isAdmin() || (
+                           isAuthenticated() &&
+                           incoming().currentOrders == 1 &&
+                           incoming().maxOrders == 150 &&
+                           incoming().status == 'available' &&
+                           getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderTime == request.time &&
+                           getAfter(/databases/$(database)/documents/orders/$(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderId)).data.slotId == slotId
+                         )
+                       );
+      allow update: if isValidSlotId(slotId) &&
+                       isValidTimeSlotPayload(incoming()) &&
+                       incoming().id == existing().id && (
+                         isAdmin() || (
+                           isAuthenticated() &&
+                           existing().status != 'closed' &&
+                           incoming().maxOrders == existing().maxOrders &&
+                           incoming().status == (incoming().currentOrders >= incoming().maxOrders ? 'full' : 'available') && (
+                             (incoming().currentOrders == existing().currentOrders + 1 &&
+                              existing().currentOrders < existing().maxOrders &&
+                              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderTime == request.time &&
+                              getAfter(/databases/$(database)/documents/orders/$(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderId)).data.slotId == slotId) ||
+                             (incoming().currentOrders == existing().currentOrders - 1 &&
+                              existing().currentOrders > 0 &&
+                              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastCancelTime == request.time &&
+                              get(/databases/$(database)/documents/orders/$(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastCancelledOrderId)).data.slotId == slotId)
+                           )
+                         )
+                       );
       allow delete: if isAdmin() && isValidSlotId(slotId);
+    }
+
+    // ==========================================
+    // SHARDED DAILY TOKEN COUNTERS
+    // ==========================================
+    match /dailyCounters/{counterId} {
+      allow get: if isValidId(counterId);
+      allow list: if false;
+      allow create: if isAuthenticated() &&
+                       isValidId(counterId) &&
+                       incoming().keys().hasAll(['dateKey', 'shard', 'count']) &&
+                       incoming().keys().hasOnly(['dateKey', 'shard', 'count', 'expireAt']) &&
+                       incoming().dateKey is string &&
+                       incoming().dateKey.size() == 10 &&
+                       incoming().shard is int &&
+                       incoming().shard >= 0 &&
+                       incoming().shard < 10 &&
+                       incoming().count == 1 &&
+                       (!('expireAt' in incoming()) || incoming().expireAt is timestamp) &&
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderTime == request.time;
+      allow update: if isAuthenticated() &&
+                       isValidId(counterId) &&
+                       incoming().keys().hasAll(['dateKey', 'shard', 'count']) &&
+                       incoming().keys().hasOnly(['dateKey', 'shard', 'count', 'expireAt']) &&
+                       incoming().dateKey == existing().dateKey &&
+                       incoming().shard == existing().shard &&
+                       incoming().count == existing().count + 1 &&
+                       (!('expireAt' in incoming()) || incoming().expireAt is timestamp) &&
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderTime == request.time;
+      allow delete: if isAdmin() && isValidId(counterId);
     }
   }
 }
