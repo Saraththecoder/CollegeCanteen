@@ -208,7 +208,7 @@ export const OrderReceiptModal: React.FC<Props> = ({
       aria-labelledby="receipt-modal-title"
     >
       <div
-        className="bg-[#050505] text-white w-full sm:max-w-lg max-h-[94dvh] sm:max-h-[92dvh] flex flex-col rounded-t-2xl sm:rounded-xl border-t sm:border border-zinc-800 shadow-[0_24px_80px_rgba(0,0,0,0.92)] overflow-hidden print:bg-white print:text-black print:max-h-none print:max-w-none print:rounded-none print:border-none print:shadow-none print:overflow-visible"
+        className="bg-[#050505] text-white w-full sm:max-w-lg h-[92dvh] sm:h-[min(88dvh,860px)] flex flex-col rounded-t-2xl sm:rounded-xl border-t sm:border border-zinc-800 shadow-[0_24px_80px_rgba(0,0,0,0.92)] overflow-hidden print:h-auto print:bg-white print:text-black print:max-h-none print:max-w-none print:rounded-none print:border-none print:shadow-none print:overflow-visible"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Mobile sheet handle */}
@@ -362,9 +362,9 @@ export const OrderReceiptModal: React.FC<Props> = ({
               >
                 <div
                   ref={paperInnerRef}
-                  className="print:!transform-none print:!mt-0 transition-[margin] duration-200 ease-out"
+                  className="print:!transform-none print:!pt-0 transition-[padding] duration-200 ease-out"
                   style={{
-                    marginTop: isCut ? '10px' : '0px',
+                    paddingTop: isCut ? '10px' : '0px',
                     transform:
                       dispenseProgress >= 1
                         ? 'none'

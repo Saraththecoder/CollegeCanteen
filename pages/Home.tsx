@@ -107,9 +107,9 @@ export const Home: React.FC = () => {
           <p className="text-gray-600 dark:text-gray-400 font-light text-sm sm:text-lg">Order fresh campus meals ahead and skip the pickup queue.</p>
         </div>
         
-        <div className="w-full xl:w-auto flex flex-col md:flex-row flex-wrap gap-3.5 sm:gap-4 md:items-center">
+        <div className="w-full xl:w-auto flex flex-col lg:flex-row lg:items-center gap-3.5 sm:gap-4">
           {/* Search Bar (16px on mobile to prevent iOS zoom) */}
-          <div className="flex items-center gap-2 border-b border-gray-300 dark:border-gray-700 pb-1 focus-within:border-black dark:focus-within:border-white transition-colors w-full md:w-60 order-first md:order-last">
+          <div className="flex items-center gap-2 border-b border-gray-300 dark:border-gray-700 pb-1 focus-within:border-black dark:focus-within:border-white transition-colors w-full lg:w-64 order-first lg:order-last">
             <Search className="w-4 h-4 text-black dark:text-white shrink-0" />
             <input 
               type="text" 
@@ -130,8 +130,8 @@ export const Home: React.FC = () => {
             )}
           </div>
 
-          {/* Smart Filters (Single-row horizontal scroll on mobile, wrap on desktop) */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible pb-0.5 sm:pb-0">
+          {/* Smart Filters (Responsive wrapping bar — all filters visible without clipping) */}
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
 
              <button
                type="button"
@@ -139,7 +139,7 @@ export const Home: React.FC = () => {
                  soundService.playTapPop();
                  setShowVegOnly(!showVegOnly);
                }}
-               className={`min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold uppercase tracking-widest border transition-all whitespace-nowrap shrink-0 ${
+               className={`flex-1 min-[380px]:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold uppercase tracking-wider sm:tracking-widest border transition-all whitespace-nowrap ${
                  showVegOnly 
                    ? 'bg-green-700 text-white border-green-700' 
                    : 'bg-transparent text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:border-green-600 hover:text-green-700 dark:hover:text-green-400'
@@ -154,13 +154,15 @@ export const Home: React.FC = () => {
                  soundService.playTapPop();
                  setShowQuickPrepOnly(!showQuickPrepOnly);
                }}
-               className={`min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold uppercase tracking-widest border transition-all whitespace-nowrap shrink-0 ${
+               className={`flex-1 min-[380px]:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold uppercase tracking-wider sm:tracking-widest border transition-all whitespace-nowrap ${
                  showQuickPrepOnly 
                    ? 'bg-black dark:bg-white text-white dark:text-black border-black dark:border-white' 
                    : 'bg-transparent text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:border-black dark:hover:border-white hover:text-black dark:hover:text-white'
                }`}
              >
-               <Clock className="w-3.5 h-3.5 shrink-0" /> Quick (&le;10m)
+               <Clock className="w-3.5 h-3.5 shrink-0" />
+               <span className="sm:hidden">Quick (&le;10m)</span>
+               <span className="hidden sm:inline">Quick (&lt; 10 mins)</span>
              </button>
 
              {user && (
@@ -170,7 +172,7 @@ export const Home: React.FC = () => {
                    soundService.playTapPop();
                    setShowFavoritesOnly(!showFavoritesOnly);
                  }}
-                 className={`min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold uppercase tracking-widest border transition-all whitespace-nowrap shrink-0 ${
+                 className={`flex-1 min-[380px]:flex-initial min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold uppercase tracking-wider sm:tracking-widest border transition-all whitespace-nowrap ${
                    showFavoritesOnly 
                      ? 'bg-red-600 text-white border-red-600' 
                      : 'bg-transparent text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:border-red-600 hover:text-red-600'
