@@ -500,7 +500,7 @@ export const Orders: React.FC = () => {
           <div
             role="status"
             aria-live="polite"
-            className={`p-4 border flex items-center justify-between gap-4 animate-fade-in shadow-md ${
+            className={`p-3.5 sm:p-4 border flex items-center justify-between gap-3 sm:gap-4 animate-fade-in shadow-md ${
               statusAlert.status === OrderStatus.READY
                 ? 'bg-emerald-700 dark:bg-emerald-500 text-white dark:text-black border-emerald-800 dark:border-emerald-400'
                 : statusAlert.status === OrderStatus.CANCELLED
@@ -508,9 +508,9 @@ export const Orders: React.FC = () => {
                 : 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-black border-zinc-800 dark:border-zinc-200'
             }`}
           >
-            <div className="flex items-center gap-3 min-w-0">
-              <BellRing className="w-5 h-5 shrink-0" />
-              <p className="text-xs sm:text-sm font-bold tracking-wide">{statusAlert.message}</p>
+            <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+              <BellRing className="w-5 h-5 shrink-0 mt-0.5 sm:mt-0" />
+              <p className="text-xs sm:text-sm font-bold tracking-wide min-w-0 break-words">{statusAlert.message}</p>
             </div>
             <button
               type="button"
@@ -526,15 +526,15 @@ export const Orders: React.FC = () => {
         {/* ACTION FEEDBACK BANNER */}
         {actionFeedback && (
           <div
-            className={`p-4 border flex items-center justify-between gap-4 text-xs sm:text-sm ${
+            className={`p-3.5 sm:p-4 border flex items-center justify-between gap-3 sm:gap-4 text-xs sm:text-sm ${
               actionFeedback.type === 'error'
                 ? 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border-red-300 dark:border-red-800'
                 : 'bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border-zinc-300 dark:border-zinc-700'
             }`}
           >
-            <div className="flex items-center gap-2.5">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{actionFeedback.message}</span>
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" />
+              <span className="min-w-0 break-words">{actionFeedback.message}</span>
             </div>
             <button
               type="button"
@@ -550,18 +550,18 @@ export const Orders: React.FC = () => {
         {/* ACTIVE ORDERS SECTION */}
         {activeOrders.length > 0 && (
           <div className="space-y-6 sm:space-y-8 animate-fade-in">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-black dark:border-white pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-black dark:border-white pb-4">
               <h2 className="text-2xl sm:text-3xl font-serif font-bold text-black dark:text-white flex items-center">
                 Live Kitchen Status
               </h2>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
                 {notificationPermission === 'default' && (
                   <button
                     type="button"
                     onClick={handleEnablePickupAlerts}
-                    className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-mono uppercase tracking-wider border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-black text-black dark:text-white hover:border-black dark:hover:border-white transition-colors rounded-sm whitespace-nowrap shrink-0"
+                    className="min-h-[44px] inline-flex items-center gap-2 px-3 sm:px-3.5 py-2 text-xs font-mono uppercase tracking-wider border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-black text-black dark:text-white hover:border-black dark:hover:border-white transition-colors rounded-sm whitespace-nowrap shrink-0"
                   >
-                    <Bell className="w-3.5 h-3.5" /> Enable Pickup Alerts
+                    <Bell className="w-3.5 h-3.5 shrink-0" /> Enable Pickup Alerts
                   </button>
                 )}
                 <span className="text-xs sm:text-sm font-mono text-gray-600 dark:text-zinc-400 whitespace-nowrap shrink-0 tabular-nums">
@@ -754,16 +754,16 @@ export const Orders: React.FC = () => {
 
                   {/* Inline Customer Cancel Confirmation */}
                   {isPending && isConfirmingCancel && (
-                    <div className="mt-4 p-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <p className="text-xs font-mono text-red-800 dark:text-red-200">
+                    <div className="mt-4 p-3.5 sm:p-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <p className="text-xs font-mono text-red-800 dark:text-red-200 break-words">
                         Cancel this order before kitchen acceptance? Paid online amounts will have a refund initiated.
                       </p>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <button
                           type="button"
                           disabled={isCancellingThis}
                           onClick={() => handleCustomerCancel(order)}
-                          className="min-h-[44px] px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold uppercase tracking-wider rounded-sm whitespace-nowrap inline-flex items-center gap-1.5 disabled:opacity-50"
+                          className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold uppercase tracking-wider rounded-sm whitespace-nowrap inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
                           {isCancellingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
                           Confirm Cancel
@@ -772,7 +772,7 @@ export const Orders: React.FC = () => {
                           type="button"
                           disabled={isCancellingThis}
                           onClick={() => setConfirmCancelOrderId(null)}
-                          className="min-h-[44px] px-4 py-2 border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-black text-black dark:text-white text-xs font-bold uppercase tracking-wider rounded-sm whitespace-nowrap"
+                          className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-black text-black dark:text-white text-xs font-bold uppercase tracking-wider rounded-sm whitespace-nowrap"
                         >
                           Keep Order
                         </button>
@@ -879,7 +879,7 @@ export const Orders: React.FC = () => {
                           )}
                         </div>
                       ) : !isRatingOpen ? (
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-mono text-zinc-500 dark:text-zinc-400">
                             How was your meal?
                           </span>

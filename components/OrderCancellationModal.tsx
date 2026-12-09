@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Order } from '../types';
 import { cancelOrderWithReason } from '../services/firestoreService';
 import { X, AlertTriangle, Loader2 } from 'lucide-react';
@@ -15,6 +15,20 @@ export const OrderCancellationModal: React.FC<Props> = ({ order, onClose, onCanc
   const [refundStatus, setRefundStatus] = useState<'PENDING' | 'REFUNDED' | 'NONE'>('PENDING');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!order) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [order, onClose]);
 
   if (!order) return null;
 
@@ -38,16 +52,25 @@ export const OrderCancellationModal: React.FC<Props> = ({ order, onClose, onCanc
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4 animate-fade-in">
-      <div className="bg-white dark:bg-zinc-900 text-black dark:text-white w-full sm:max-w-md p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] border-t sm:border border-zinc-200 dark:border-zinc-800 shadow-2xl relative rounded-t-2xl sm:rounded-lg animate-slide-up-sheet">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4 animate-fade-in"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+    >
+      <div
+        className="bg-white dark:bg-zinc-900 text-black dark:text-white w-full sm:max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] border-t sm:border border-zinc-200 dark:border-zinc-800 shadow-2xl relative rounded-t-2xl sm:rounded-lg animate-slide-up-sheet"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="sm:hidden flex justify-center pb-3">
           <span className="w-10 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" aria-hidden="true" />
         </div>
-        <div className="flex justify-between items-center pb-4 border-b border-zinc-200 dark:border-zinc-800">
-          <div className="flex items-center gap-2 text-red-700 dark:text-red-400 font-bold uppercase text-xs tracking-wider">
-            <AlertTriangle className="w-4 h-4" /> Cancel Order #{order.id.slice(0, 6)}
+        <div className="flex justify-between items-center gap-2 pb-4 border-b border-zinc-200 dark:border-zinc-800">
+          <div className="flex items-center gap-2 text-red-700 dark:text-red-400 font-bold uppercase text-xs tracking-wider min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span className="truncate">Cancel Order #{order.id.slice(0, 6)}</span>
           </div>
-          <button onClick={onClose} className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white">
+          <button type="button" onClick={onClose} aria-label="Close cancellation modal" className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white shrink-0">
             <X className="w-5 h-5" />
           </button>
         </div>

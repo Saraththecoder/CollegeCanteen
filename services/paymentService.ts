@@ -5,6 +5,7 @@ export interface RazorpayConfigResponse {
   configured: boolean;
   keyId: string | null;
   isTestMode: boolean;
+  unavailableReason?: string;
 }
 
 export interface RazorpayCreateOrderResponse {
@@ -61,6 +62,26 @@ export interface RazorpayCheckoutOptions {
   handler: (response: RazorpayVerifyPayload) => void;
 }
 
+const API_BASE = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '');
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
+async function parseJsonSafe<T>(res: Response): Promise<T | null> {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    return null;
+  }
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
 let razorpayScriptPromise: Promise<boolean> | null = null;
 
 export const loadRazorpayScript = (): Promise<boolean> => {
@@ -69,10 +90,15 @@ export const loadRazorpayScript = (): Promise<boolean> => {
   if (razorpayScriptPromise) return razorpayScriptPromise;
 
   razorpayScriptPromise = new Promise((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
     if (existing) {
       existing.addEventListener('load', () => resolve(Boolean(window.Razorpay)));
-      existing.addEventListener('error', () => resolve(false));
+      existing.addEventListener('error', () => {
+        razorpayScriptPromise = null;
+        resolve(false);
+      });
       return;
     }
 
@@ -103,11 +129,26 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
 }
 
 export const getRazorpayConfig = async (): Promise<RazorpayConfigResponse> => {
-  const res = await fetch('/api/razorpay/config');
-  if (!res.ok) {
-    throw new Error('Unable to check Razorpay gateway configuration.');
+  try {
+    const res = await fetch(apiUrl('/api/razorpay/config'));
+    const data = await parseJsonSafe<RazorpayConfigResponse>(res);
+    if (!res.ok || !data) {
+      return {
+        configured: false,
+        keyId: null,
+        isTestMode: false,
+        unavailableReason: 'Payment backend route is not active on this host yet.',
+      };
+    }
+    return data;
+  } catch {
+    return {
+      configured: false,
+      keyId: null,
+      isTestMode: false,
+      unavailableReason: 'Unable to reach Razorpay payment gateway.',
+    };
   }
-  return res.json();
 };
 
 export const createRazorpayOrder = async (
@@ -124,15 +165,18 @@ export const createRazorpayOrder = async (
     customerName,
   };
 
-  const res = await fetch('/api/razorpay/create-order', {
+  const res = await fetch(apiUrl('/api/razorpay/create-order'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
   });
 
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to create Razorpay order.');
+  const data = await parseJsonSafe<RazorpayCreateOrderResponse & { error?: string }>(res);
+  if (!res.ok || !data || !data.orderId) {
+    throw new Error(
+      data?.error ||
+        'Razorpay payment service is unavailable on this deployment. Please pay using Direct UPI QR.'
+    );
   }
   return data;
 };
@@ -141,15 +185,15 @@ export const verifyRazorpayPayment = async (
   payload: RazorpayVerifyPayload
 ): Promise<RazorpayVerifyResponse> => {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/razorpay/verify-payment', {
+  const res = await fetch(apiUrl('/api/razorpay/verify-payment'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
   });
 
-  const data = await res.json();
-  if (!res.ok || !data.verified) {
-    throw new Error(data.error || 'Razorpay payment verification failed.');
+  const data = await parseJsonSafe<RazorpayVerifyResponse & { error?: string }>(res);
+  if (!res.ok || !data || !data.verified) {
+    throw new Error(data?.error || 'Razorpay payment verification failed.');
   }
   return data;
 };

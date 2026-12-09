@@ -170,7 +170,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
         {/* Mobile Secondary Menu (Account, Admin, Sign Out) */}
         {isMobileMenuOpen && (
-          <div className="md:hidden bg-white dark:bg-black border-t border-gray-200 dark:border-gray-800 px-4 pt-2 pb-4 space-y-1 animate-fade-in absolute w-full z-50 shadow-xl">
+          <div className="md:hidden bg-white dark:bg-black border-t border-gray-200 dark:border-gray-800 px-4 pt-2 pb-4 space-y-1 animate-fade-in absolute w-full max-h-[calc(100dvh-3.5rem)] overflow-y-auto z-50 shadow-xl">
             <Link to={ROUTES.HOME} className="block px-3 py-3.5 text-base font-serif font-bold text-black dark:text-white border-b border-gray-100 dark:border-gray-800">Menu</Link>
             {user && <Link to={ROUTES.ORDERS} className="block px-3 py-3.5 text-base font-serif font-bold text-black dark:text-white border-b border-gray-100 dark:border-gray-800">My Orders &amp; Tokens</Link>}
             {isAdmin && <Link to={ROUTES.ADMIN} className="block px-3 py-3.5 text-base font-serif font-bold text-black dark:text-white border-b border-gray-100 dark:border-gray-800">Kitchen Dashboard</Link>}
@@ -178,9 +178,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               <button
                 type="button"
                 onClick={() => logout()}
-                className="flex items-center gap-2 w-full text-left px-3 py-3.5 text-base font-serif font-medium text-red-600 dark:text-red-400"
+                className="flex items-center gap-2 w-full text-left px-3 py-3.5 text-base font-serif font-medium text-red-600 dark:text-red-400 min-w-0"
               >
-                <LogOut className="w-4 h-4" /> Sign Out ({user.displayName || user.email})
+                <LogOut className="w-4 h-4 shrink-0" />
+                <span className="truncate">Sign Out ({user.displayName || user.email})</span>
               </button>
             ) : (
               <Link to={ROUTES.LOGIN} className="block px-3 py-3.5 text-base font-serif font-bold text-black dark:text-white">Sign In / Register</Link>
@@ -190,12 +191,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       </header>
 
       {!isLoading && !isStoreOpen && isAdmin && (
-        <div className="bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-white text-center py-2 text-xs font-bold uppercase tracking-widest border-b border-red-200 dark:border-red-500 flex items-center justify-center gap-2">
-          <Lock className="w-3 h-3" /> Store is Closed (Admin Mode)
+        <div className="bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-white text-center py-2 px-3 text-xs font-bold uppercase tracking-widest border-b border-red-200 dark:border-red-500 flex items-center justify-center gap-2">
+          <Lock className="w-3 h-3 shrink-0" /> Store is Closed (Admin Mode)
         </div>
       )}
 
-      <main className={`flex-grow max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 md:py-12 ${showMobileBottomDock || isCheckoutPage ? 'pb-24 md:pb-12' : ''}`}>
+      <main className={`flex-grow max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 md:py-12 ${showMobileBottomDock || isCheckoutPage ? 'pb-8 md:pb-12' : ''}`}>
         {showClosedScreen ? <StoreClosed /> : children}
       </main>
 
@@ -267,21 +268,21 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 toggleCart();
               }}
               aria-label={totalItems > 0 ? `Open cart with ${totalItems} items` : 'Open empty cart'}
-              className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-all active:scale-[0.97] ${
+              className={`min-h-[46px] min-w-0 flex flex-col items-center justify-center gap-0.5 rounded-xl transition-all active:scale-[0.97] ${
                 totalItems > 0
-                  ? 'bg-black dark:bg-white text-white dark:text-black shadow-sm px-2'
-                  : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white'
+                  ? 'bg-black dark:bg-white text-white dark:text-black shadow-sm px-1.5 sm:px-2'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-black dark:hover:text-white px-1'
               } ${animateCart ? 'animate-pop' : ''}`}
             >
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center justify-center gap-1 max-w-full min-w-0">
                 <ShoppingBag className="w-4 h-4 shrink-0" />
                 {totalItems > 0 && (
-                  <span className="text-xs font-mono font-bold tabular-nums">
+                  <span className="text-[11px] sm:text-xs font-mono font-bold tabular-nums truncate">
                     {formatPrice(totalPrice)}
                   </span>
                 )}
               </div>
-              <span className="text-[10px] font-mono uppercase tracking-wider tabular-nums">
+              <span className="text-[10px] font-mono uppercase tracking-wider tabular-nums truncate max-w-full">
                 {totalItems > 0 ? `Cart (${totalItems})` : 'Cart'}
               </span>
             </button>
@@ -289,7 +290,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         </nav>
       )}
 
-      <footer className="bg-white dark:bg-black border-t border-gray-200 dark:border-white py-10 mt-auto transition-colors duration-300">
+      <footer className={`bg-white dark:bg-black border-t border-gray-200 dark:border-white pt-8 sm:pt-10 mt-auto transition-colors duration-300 ${showMobileBottomDock || isCheckoutPage ? 'pb-24 md:pb-10' : 'pb-10'}`}>
         <div className="max-w-7xl mx-auto px-4 flex flex-col items-center gap-3 text-center">
           <span className="font-serif font-bold text-lg text-black dark:text-white">{APP_NAME}</span>
           <div className="text-gray-500 dark:text-zinc-400 text-xs sm:text-sm font-mono uppercase tracking-widest">

@@ -135,8 +135,8 @@ export const DishQuickViewModal: React.FC<DishQuickViewModalProps> = ({
         </div>
 
         {/* Details Body */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
-          <div className="flex justify-between items-start gap-4">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 sm:space-y-5">
+          <div className="flex justify-between items-start gap-3 sm:gap-4">
             <div className="space-y-1.5 min-w-0">
               <div className="flex items-center gap-2">
                 {item.isVegetarian !== undefined && (
@@ -243,10 +243,10 @@ export const DishQuickViewModal: React.FC<DishQuickViewModalProps> = ({
                   onClose();
                   toggleCart();
                 }}
-                className="flex-1 min-h-[48px] px-4 bg-black dark:bg-white text-white dark:text-black text-xs font-bold uppercase tracking-widest inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
+                className="flex-1 min-w-0 min-h-[48px] px-3 sm:px-4 bg-black dark:bg-white text-white dark:text-black text-xs font-bold uppercase tracking-widest inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
               >
-                <ShoppingBag className="w-4 h-4" />
-                <span>View Cart ({totalItems})</span>
+                <ShoppingBag className="w-4 h-4 shrink-0" />
+                <span className="truncate">View Cart ({totalItems})</span>
               </button>
             </>
           ) : (
@@ -254,10 +254,10 @@ export const DishQuickViewModal: React.FC<DishQuickViewModalProps> = ({
               type="button"
               onClick={handleAdd}
               disabled={atStockLimit}
-              className="w-full min-h-[48px] px-5 bg-black dark:bg-white text-white dark:text-black text-xs font-bold uppercase tracking-widest inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity disabled:opacity-40"
+              className="w-full min-h-[48px] px-4 sm:px-5 bg-black dark:bg-white text-white dark:text-black text-xs font-bold uppercase tracking-widest inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity disabled:opacity-40"
             >
-              <Plus className="w-4 h-4" />
-              <span>Add to Cart · {formatPrice(item.price)}</span>
+              <Plus className="w-4 h-4 shrink-0" />
+              <span className="truncate">Add to Cart · {formatPrice(item.price)}</span>
             </button>
           )}
         </div>

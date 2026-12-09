@@ -22,8 +22,13 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
@@ -37,14 +42,19 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({
       aria-labelledby="policy-modal-title"
     >
       <div
-        className="bg-white dark:bg-zinc-950 text-black dark:text-white w-full sm:max-w-xl max-h-[90vh] flex flex-col border-t sm:border border-zinc-200 dark:border-zinc-800 shadow-2xl rounded-t-2xl sm:rounded-lg overflow-hidden"
+        className="bg-white dark:bg-zinc-950 text-black dark:text-white w-full sm:max-w-xl max-h-[90dvh] flex flex-col border-t sm:border border-zinc-200 dark:border-zinc-800 shadow-2xl rounded-t-2xl sm:rounded-lg overflow-hidden animate-slide-up-sheet"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Mobile sheet drag bar */}
+        <div className="sm:hidden flex justify-center pt-2.5 pb-1 shrink-0 bg-white dark:bg-zinc-950">
+          <span className="w-10 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" aria-hidden="true" />
+        </div>
+
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-200 dark:border-zinc-800">
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-zinc-200 dark:border-zinc-800 shrink-0">
           <h2
             id="policy-modal-title"
-            className="text-lg font-serif font-bold tracking-wide text-black dark:text-white"
+            className="text-base sm:text-lg font-serif font-bold tracking-wide text-black dark:text-white truncate min-w-0"
           >
             {APP_NAME} Policies
           </h2>
@@ -52,40 +62,42 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close policy dialog"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white transition-colors"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="grid grid-cols-2 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60">
+        <div className="grid grid-cols-2 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 shrink-0">
           <button
             type="button"
             onClick={() => onTabChange('privacy')}
-            className={`min-h-[44px] px-4 py-3 text-xs font-bold uppercase tracking-widest flex items-center justify-center gap-2 border-b-2 transition-colors whitespace-nowrap ${
+            className={`min-h-[44px] px-2 sm:px-4 py-3 text-[11px] sm:text-xs font-bold uppercase tracking-wider sm:tracking-widest flex items-center justify-center gap-1.5 sm:gap-2 border-b-2 transition-colors min-w-0 ${
               activeTab === 'privacy'
                 ? 'border-black dark:border-white text-black dark:text-white bg-white dark:bg-zinc-950'
                 : 'border-transparent text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white'
             }`}
           >
-            <Shield className="w-3.5 h-3.5 shrink-0" /> Privacy Policy
+            <Shield className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Privacy Policy</span>
           </button>
           <button
             type="button"
             onClick={() => onTabChange('refund')}
-            className={`min-h-[44px] px-4 py-3 text-xs font-bold uppercase tracking-widest flex items-center justify-center gap-2 border-b-2 transition-colors whitespace-nowrap ${
+            className={`min-h-[44px] px-2 sm:px-4 py-3 text-[11px] sm:text-xs font-bold uppercase tracking-wider sm:tracking-widest flex items-center justify-center gap-1.5 sm:gap-2 border-b-2 transition-colors min-w-0 ${
               activeTab === 'refund'
                 ? 'border-black dark:border-white text-black dark:text-white bg-white dark:bg-zinc-950'
                 : 'border-transparent text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white'
             }`}
           >
-            <RotateCcw className="w-3.5 h-3.5 shrink-0" /> Refund &amp; Cancellation
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Refund &amp; Cancel</span>
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
+        <div className="flex-1 p-4 sm:p-6 overflow-y-auto overscroll-contain space-y-5 text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
           {activeTab === 'privacy' ? (
             <>
               <div>
@@ -144,11 +156,11 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/40 flex justify-end">
+        <div className="shrink-0 px-4 sm:px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:py-3.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/40 flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-6 py-2 bg-black dark:bg-white text-white dark:text-black text-xs font-bold uppercase tracking-widest hover:opacity-90 transition-opacity rounded-sm"
+            className="w-full sm:w-auto min-h-[44px] px-6 py-2 bg-black dark:bg-white text-white dark:text-black text-xs font-bold uppercase tracking-widest hover:opacity-90 transition-opacity rounded-sm"
           >
             Close
           </button>

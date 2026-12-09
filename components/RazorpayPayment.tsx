@@ -162,7 +162,7 @@ export const RazorpayPayment: React.FC<RazorpayPaymentProps> = ({
     <div className="animate-fade-in space-y-5 sm:space-y-6">
       <div className="bg-white dark:bg-zinc-900 text-black dark:text-white p-4 sm:p-8 border border-gray-200 dark:border-zinc-800 shadow-sm space-y-5 sm:space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 pb-4 sm:pb-6 border-b border-gray-100 dark:border-zinc-800">
-          <div>
+          <div className="min-w-0">
             <span
               className={`inline-flex items-center text-[10px] font-mono tracking-widest uppercase px-2.5 py-1 mb-2 border ${
                 config?.configured
@@ -170,31 +170,33 @@ export const RazorpayPayment: React.FC<RazorpayPaymentProps> = ({
                   : 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800'
               }`}
             >
-              <ShieldCheck className="w-3 h-3 mr-1.5" />
+              <ShieldCheck className="w-3 h-3 mr-1.5 shrink-0" />
               {config?.configured ? 'Verified Gateway' : 'Direct UPI Recommended'}
             </span>
-            <h3 className="font-serif font-bold text-xl text-black dark:text-white">
+            <h3 className="font-serif font-bold text-lg sm:text-xl text-black dark:text-white break-words">
               Online Checkout (Cards, UPI, Netbanking)
             </h3>
           </div>
-          <div className="text-right">
+          <div className="text-left sm:text-right shrink-0">
             <span className="text-xs uppercase tracking-widest text-gray-500 block">Total Due</span>
-            <span className="text-2xl font-mono font-bold text-black dark:text-white">
+            <span className="text-xl sm:text-2xl font-mono font-bold text-black dark:text-white tabular-nums">
               {formatPrice(amount)}
             </span>
           </div>
         </div>
 
         {!config?.configured ? (
-          <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 p-5 space-y-4 text-xs">
+          <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 p-4 sm:p-5 space-y-4 text-xs">
             <div className="flex items-start gap-2.5">
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <p className="font-bold uppercase tracking-wider text-amber-900 dark:text-amber-200">
                   Online Gateway Unavailable
                 </p>
                 <p className="text-zinc-700 dark:text-zinc-300 leading-relaxed">
-                  Online card and netbanking checkout is temporarily unavailable. Please pay using Direct UPI QR instead.
+                  {config?.unavailableReason
+                    ? `${config.unavailableReason} Please pay instantly using Direct UPI QR instead.`
+                    : 'Razorpay online checkout is not configured yet on this deployment. Please pay using Direct UPI QR instead.'}
                 </p>
               </div>
             </div>
@@ -203,26 +205,26 @@ export const RazorpayPayment: React.FC<RazorpayPaymentProps> = ({
               onClick={onSwitchToManualUpi}
               className="w-full min-h-[44px] py-3 px-4 bg-black dark:bg-white text-white dark:text-black font-bold uppercase tracking-widest text-[11px] flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
             >
-              <QrCode className="w-3.5 h-3.5" /> Pay via Direct UPI QR
+              <QrCode className="w-3.5 h-3.5 shrink-0" /> Pay via Direct UPI QR
             </button>
           </div>
         ) : (
           <div className="space-y-2 text-xs text-gray-600 dark:text-gray-400 font-mono">
-            <div className="flex items-center gap-2">
-              <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <div className="flex items-start gap-2">
+              <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
               <span>Server-verified menu pricing and instant payment confirmation.</span>
             </div>
-            <div className="flex items-center gap-2">
-              <CreditCard className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>Supports UPI, Visa/Mastercard/RuPay Cards, Netbanking &amp; Wallets.</span>
+            <div className="flex items-start gap-2">
+              <CreditCard className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              <span>Supports UPI QR, UPI Apps, Visa/Mastercard/RuPay Cards &amp; Netbanking.</span>
             </div>
           </div>
         )}
 
-        {error && (
+        {error && config?.configured && (
           <div className="p-3.5 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
+            <span className="min-w-0 break-words">{error}</span>
           </div>
         )}
 

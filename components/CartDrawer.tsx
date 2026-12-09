@@ -82,14 +82,14 @@ export const CartDrawer: React.FC = () => {
             <span className="w-10 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" aria-hidden="true" />
           </div>
 
-          <div className="flex items-center justify-between px-5 sm:px-8 py-3.5 sm:py-5 border-b border-gray-200 dark:border-white shrink-0">
-            <h2 className="text-xl sm:text-2xl font-serif font-bold text-black dark:text-white flex items-center">
+          <div className="flex items-center justify-between gap-2 px-4 sm:px-8 py-3.5 sm:py-5 border-b border-gray-200 dark:border-white shrink-0">
+            <h2 className="text-xl sm:text-2xl font-serif font-bold text-black dark:text-white flex items-center min-w-0 truncate">
               Cart
-              <span className="ml-2.5 text-sm font-mono font-normal text-gray-500 dark:text-gray-400 tabular-nums">
+              <span className="ml-2 text-sm font-mono font-normal text-gray-500 dark:text-gray-400 tabular-nums shrink-0">
                 [{items.length}]
               </span>
             </h2>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               {items.length > 0 && (
                 confirmClear ? (
                   <div className="flex items-center gap-1.5 mr-1">
@@ -164,8 +164,8 @@ export const CartDrawer: React.FC = () => {
                     const atLimit = maxStock !== null && currentQty >= maxStock;
 
                     return (
-                      <div key={item.id} className="flex gap-3.5 sm:gap-5 group">
-                        <div className="w-18 h-18 sm:w-20 sm:h-20 w-[72px] h-[72px] flex-shrink-0 bg-gray-100 dark:bg-gray-900 overflow-hidden border border-gray-200 dark:border-gray-800 rounded sm:rounded-none">
+                      <div key={item.id} className="flex gap-3 sm:gap-5 group">
+                        <div className="w-[72px] h-[72px] sm:w-20 sm:h-20 flex-shrink-0 bg-gray-100 dark:bg-gray-900 overflow-hidden border border-gray-200 dark:border-gray-800 rounded sm:rounded-none">
                           <DishImage src={item.imageUrl} alt={item.name} className="w-full h-full object-cover transition-all" />
                         </div>
                         <div className="flex-1 flex flex-col justify-between py-0.5 min-w-0">

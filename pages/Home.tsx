@@ -214,11 +214,11 @@ export const Home: React.FC = () => {
           })}
         </div>
 
-        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0 min-w-0">
           <span className="sm:hidden text-[11px] font-mono uppercase tracking-wider text-zinc-500 dark:text-zinc-400 tabular-nums">
             {filteredItems.length} {filteredItems.length === 1 ? 'dish' : 'dishes'}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0 max-w-full">
             <label htmlFor="menu-sort" className="text-xs font-mono uppercase tracking-wider text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
               Sort:
             </label>
@@ -226,7 +226,7 @@ export const Home: React.FC = () => {
               id="menu-sort"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'default' | 'price-asc' | 'price-desc' | 'prep-asc')}
-              className="min-h-[44px] sm:min-h-[40px] bg-white dark:bg-black border border-gray-300 dark:border-gray-700 px-3 py-1.5 text-xs font-mono uppercase tracking-wider text-black dark:text-white outline-none focus:border-black dark:focus:border-white"
+              className="min-h-[44px] sm:min-h-[40px] max-w-full bg-white dark:bg-black border border-gray-300 dark:border-gray-700 px-3 py-1.5 text-base sm:text-xs font-mono uppercase tracking-wider text-black dark:text-white outline-none focus:border-black dark:focus:border-white"
             >
               <option value="default">Featured</option>
               <option value="prep-asc">Fastest Prep</option>
@@ -257,8 +257,9 @@ export const Home: React.FC = () => {
               <p className="text-black dark:text-white font-serif text-2xl italic">No dishes found.</p>
               <p className="text-gray-500 mt-2 text-sm">Try adjusting your filters.</p>
               <button 
+                type="button"
                 onClick={() => { setActiveCategory('all'); setSearchQuery(''); setShowVegOnly(false); setShowQuickPrepOnly(false); setShowFavoritesOnly(false); setSortBy('default'); }}
-                className="mt-6 text-xs font-bold uppercase tracking-widest border-b border-black dark:border-white pb-1 hover:text-gray-500 hover:border-gray-500 transition-colors"
+                className="mt-6 min-h-[44px] px-4 inline-flex items-center justify-center text-xs font-bold uppercase tracking-widest border-b border-black dark:border-white hover:text-gray-500 hover:border-gray-500 transition-colors"
               >
                 Clear all filters
               </button>

@@ -16,12 +16,42 @@ import {
   arrayRemove,
   orderBy,
   limit,
-  startAfter
+  startAfter,
+  serverTimestamp
 } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { MenuItem, Order, OrderStatus, TimeSlot, ProductCategory, UserProfile } from '../types';
 import { MAX_ORDERS_PER_SLOT } from '../constants';
 import { AITS_DEFAULT_MENU_DATA } from '../data/defaultMenu';
+
+const API_BASE = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '');
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
+function generateOrderDocId(): string {
+  const bytes = new Uint8Array(10);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function generatePickupOtp(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return String(1000 + (arr[0] % 9000));
+  }
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
 
 // Authentic AITS Canteen Default Menu Items (In Rupees ₹)
 export const AITS_CANTEEN_DEFAULT_ITEMS: MenuItem[] = AITS_DEFAULT_MENU_DATA.map((item) => ({
@@ -177,6 +207,212 @@ export const getTimeSlotStatuses = async (): Promise<Record<string, TimeSlot>> =
   }
 };
 
+async function createUpiOrderViaFirestoreTransaction(
+  userId: string,
+  userEmail: string,
+  items: MenuItem[],
+  quantities: Record<string, number>,
+  slotId: string,
+  slotDate: Date,
+  transactionId: string,
+  customerName: string,
+  customerMobile: string,
+  cookingNote?: string
+): Promise<string> {
+  const cleanUtr = transactionId.trim();
+  if (!/^\d{12}$/.test(cleanUtr)) {
+    throw new Error('Valid 12-digit UPI UTR is required.');
+  }
+
+  const cleanName = customerName.trim().slice(0, 100);
+  const digitsOnlyMobile = customerMobile.replace(/\D/g, '');
+  const cleanMobile =
+    customerMobile.trim().length >= 10 && customerMobile.trim().length <= 15
+      ? customerMobile.trim()
+      : digitsOnlyMobile.slice(-10);
+  if (!cleanName) throw new Error('Customer name is required.');
+  if (cleanMobile.length < 10) throw new Error('Valid 10-digit mobile number is required.');
+
+  // Check duplicate UTR for this user before committing
+  try {
+    const dupSnap = await getDocs(
+      query(
+        collection(db, 'orders'),
+        where('userId', '==', userId),
+        where('transactionId', '==', cleanUtr),
+        limit(1)
+      )
+    );
+    if (!dupSnap.empty) {
+      throw new Error('This UPI UTR has already been submitted for an order.');
+    }
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message.includes('already been submitted')) {
+      throw err;
+    }
+  }
+
+  const orderId = generateOrderDocId();
+  const pickupCode = generatePickupOtp();
+  const orderToken = (Math.floor(Date.now() / 1000) % 899) + 101;
+  const expireAt = Timestamp.fromDate(new Date(Date.now() + 180 * 24 * 60 * 60 * 1000));
+  const cleanNote = cookingNote ? cookingNote.trim().slice(0, 200) : '';
+
+  await runTransaction(db, async (transaction) => {
+    const userRef = doc(db, 'users', userId);
+    const slotRef = doc(db, 'timeSlots', slotId);
+    const itemRefs = items.map((item) => ({
+      item,
+      qty: quantities[item.id] || 1,
+      ref: doc(db, 'menuItems', item.id),
+    }));
+
+    // Read all documents BEFORE any writes
+    const [userSnap, slotSnap, ...itemSnaps] = await Promise.all([
+      transaction.get(userRef),
+      transaction.get(slotRef),
+      ...itemRefs.map((entry) => transaction.get(entry.ref)),
+    ]);
+
+    if (userSnap.exists()) {
+      const lastOrderTs = userSnap.data()?.lastOrderTime as Timestamp | undefined;
+      if (lastOrderTs && typeof lastOrderTs.toMillis === 'function') {
+        if (Date.now() - lastOrderTs.toMillis() < 15_000) {
+          throw new Error('Please wait a few seconds before placing another order.');
+        }
+      }
+    }
+
+    let currentOrders = 0;
+    let maxOrders = MAX_ORDERS_PER_SLOT;
+    let slotStartTime = Timestamp.fromDate(slotDate);
+    if (slotSnap.exists()) {
+      const sData = slotSnap.data() as TimeSlot;
+      currentOrders = Number(sData.currentOrders || 0);
+      maxOrders = Number(sData.maxOrders || MAX_ORDERS_PER_SLOT);
+      if (sData.startTime) slotStartTime = sData.startTime;
+      if ((sData.status && sData.status !== 'available') || currentOrders >= maxOrders) {
+        throw new Error('SLOT_FULL');
+      }
+    }
+
+    const resolvedItems: Array<{
+      menuItemId: string;
+      name: string;
+      price: number;
+      quantity: number;
+      ref?: ReturnType<typeof doc>;
+      nextStock?: number;
+    }> = [];
+
+    for (let i = 0; i < itemRefs.length; i++) {
+      const { item, qty, ref } = itemRefs[i];
+      const snap = itemSnaps[i];
+      const defaultItem = AITS_CANTEEN_DEFAULT_ITEMS.find((d) => d.id === item.id);
+
+      if (snap.exists()) {
+        const data = snap.data() as Partial<MenuItem>;
+        const name = data.name || defaultItem?.name || item.name;
+        if (data.isAvailable === false) {
+          throw new Error(`OUT_OF_STOCK: ${name} is currently sold out`);
+        }
+        let nextStock: number | undefined;
+        if (typeof data.stockCount === 'number') {
+          if (data.stockCount < qty) {
+            throw new Error(`OUT_OF_STOCK: Only ${data.stockCount} left for ${name}`);
+          }
+          nextStock = data.stockCount - qty;
+        }
+        const price = Number(data.price || defaultItem?.price || item.price);
+        resolvedItems.push({ menuItemId: item.id, name, price, quantity: qty, ref, nextStock });
+      } else {
+        const price = Number(defaultItem?.price || item.price);
+        const name = defaultItem?.name || item.name;
+        resolvedItems.push({ menuItemId: item.id, name, price, quantity: qty });
+      }
+    }
+
+    const totalAmount = resolvedItems.reduce((sum, entry) => sum + entry.price * entry.quantity, 0);
+    if (totalAmount <= 0 || totalAmount >= 10000) {
+      throw new Error('Order amount exceeds allowed canteen limits (₹1 - ₹9,999).');
+    }
+
+    // 1. Update stock counts
+    for (const entry of resolvedItems) {
+      if (entry.ref && typeof entry.nextStock === 'number') {
+        transaction.update(entry.ref, {
+          stockCount: entry.nextStock,
+          isAvailable: entry.nextStock > 0,
+        });
+      }
+    }
+
+    // 2. Update slot count
+    const nextSlotCount = currentOrders + 1;
+    transaction.set(
+      slotRef,
+      {
+        id: slotId,
+        startTime: slotStartTime,
+        maxOrders,
+        currentOrders: nextSlotCount,
+        status: nextSlotCount >= maxOrders ? 'full' : 'available',
+      },
+      { merge: true }
+    );
+
+    // 3. Create order document
+    const orderPayload: Record<string, unknown> = {
+      userId,
+      userEmail,
+      customerName: cleanName,
+      customerMobile: cleanMobile,
+      items: resolvedItems.map(({ menuItemId, name, price, quantity }) => ({
+        menuItemId,
+        name,
+        price,
+        quantity,
+      })),
+      totalAmount,
+      status: OrderStatus.PENDING,
+      scheduledTime: Timestamp.fromDate(slotDate),
+      slotId,
+      transactionId: cleanUtr,
+      pickupCode,
+      orderToken,
+      paymentMethod: 'UPI_QR',
+      refundStatus: 'NONE',
+      createdAt: serverTimestamp(),
+      expireAt,
+    };
+    if (cleanNote) {
+      orderPayload.cookingNote = cleanNote;
+    }
+    transaction.set(doc(db, 'orders', orderId), orderPayload);
+
+    // 4. Update or create user rate-limit timestamp
+    if (userSnap.exists()) {
+      transaction.update(userRef, {
+        lastOrderTime: serverTimestamp(),
+        phone: cleanMobile,
+      });
+    } else {
+      transaction.set(userRef, {
+        uid: userId,
+        email: userEmail,
+        displayName: cleanName || 'Student',
+        role: 'USER',
+        verified: true,
+        phone: cleanMobile,
+        createdAt: serverTimestamp(),
+        lastOrderTime: serverTimestamp(),
+      });
+    }
+  });
+
+  return orderId;
+}
+
 export const createOrder = async (
   _userId: string,
   _userEmail: string,
@@ -202,41 +438,75 @@ export const createOrder = async (
   }
 
   const idToken = await currentUser.getIdToken();
-  const response = await fetch('/api/orders/create', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      items: items.map((item) => ({
-        id: item.id,
-        quantity: quantities[item.id] || 1,
-      })),
+  let response: Response | null = null;
+  let isJson = false;
+  let payload: { orderId?: string; error?: string } = {};
+
+  try {
+    response = await fetch(apiUrl('/api/orders/create'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        items: items.map((item) => ({
+          id: item.id,
+          quantity: quantities[item.id] || 1,
+        })),
+        slotId,
+        scheduledTimeIso: slotDate.toISOString(),
+        transactionId,
+        customerName,
+        customerMobile,
+        paymentMethod,
+        ...(cookingNote && cookingNote.trim()
+          ? { cookingNote: cookingNote.trim().slice(0, 200) }
+          : {}),
+        ...(razorpayMeta
+          ? {
+              razorpayOrderId: razorpayMeta.razorpayOrderId,
+              razorpayPaymentId: razorpayMeta.razorpayPaymentId,
+            }
+          : {}),
+      }),
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    isJson = contentType.toLowerCase().includes('application/json');
+    if (isJson) {
+      payload = (await response.json().catch(() => ({}))) as {
+        orderId?: string;
+        error?: string;
+      };
+    }
+  } catch {
+    response = null;
+  }
+
+  // If API endpoint is missing on static hosting (404/405/non-JSON HTML), handle UPI_QR directly in Firestore
+  const backendUnavailable =
+    !response || response.status === 404 || response.status === 405 || !isJson;
+
+  if (backendUnavailable && paymentMethod === 'UPI_QR') {
+    const orderId = await createUpiOrderViaFirestoreTransaction(
+      currentUser.uid,
+      currentUser.email || _userEmail || '',
+      items,
+      quantities,
       slotId,
-      scheduledTimeIso: slotDate.toISOString(),
+      slotDate,
       transactionId,
       customerName,
       customerMobile,
-      paymentMethod,
-      ...(cookingNote && cookingNote.trim()
-        ? { cookingNote: cookingNote.trim().slice(0, 200) }
-        : {}),
-      ...(razorpayMeta
-        ? {
-            razorpayOrderId: razorpayMeta.razorpayOrderId,
-            razorpayPaymentId: razorpayMeta.razorpayPaymentId,
-          }
-        : {}),
-    }),
-  });
+      cookingNote
+    );
+    cachedMenuItems = null;
+    lastMenuFetchTime = 0;
+    return orderId;
+  }
 
-  const payload = (await response.json().catch(() => ({}))) as {
-    orderId?: string;
-    error?: string;
-  };
-
-  if (!response.ok || !payload.orderId) {
+  if (!response || !response.ok || !payload.orderId) {
     throw new Error(payload.error || 'Failed to place order. Please try again.');
   }
 
@@ -257,20 +527,36 @@ export const cancelUserOrder = async (
   }
 
   const idToken = await currentUser.getIdToken();
-  const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({ reason }),
-  });
-
-  const payload = (await response.json().catch(() => ({}))) as {
+  let response: Response | null = null;
+  let isJson = false;
+  let payload: {
     cancelled?: boolean;
     refundStatus?: 'NONE' | 'PENDING' | 'REFUNDED';
     error?: string;
-  };
+  } = {};
+
+  try {
+    response = await fetch(apiUrl(`/api/orders/${encodeURIComponent(orderId)}/cancel`), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ reason }),
+    });
+    const contentType = response.headers.get('content-type') || '';
+    isJson = contentType.toLowerCase().includes('application/json');
+    if (isJson) {
+      payload = (await response.json().catch(() => ({}))) as typeof payload;
+    }
+  } catch {
+    response = null;
+  }
+
+  if (!response || response.status === 404 || response.status === 405 || !isJson) {
+    await cancelOrderWithReason(orderId, reason, 'PENDING');
+    return { cancelled: true, refundStatus: 'PENDING' };
+  }
 
   if (!response.ok || !payload.cancelled) {
     throw new Error(payload.error || 'Unable to cancel order.');

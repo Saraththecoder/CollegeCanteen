@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Order } from '../types';
 import { verifyPickupCodeAndComplete } from '../services/firestoreService';
 import { soundService } from '../utils/sound';
@@ -14,6 +14,20 @@ export const HandoverVerificationModal: React.FC<Props> = ({ order, onClose, onC
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!order) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [order, onClose]);
 
   if (!order) return null;
 
@@ -63,16 +77,25 @@ export const HandoverVerificationModal: React.FC<Props> = ({ order, onClose, onC
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4 animate-fade-in">
-      <div className="bg-white dark:bg-zinc-900 text-black dark:text-white w-full sm:max-w-sm p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] border-t sm:border border-zinc-200 dark:border-zinc-800 shadow-2xl relative rounded-t-2xl sm:rounded-lg animate-slide-up-sheet">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4 animate-fade-in"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+    >
+      <div
+        className="bg-white dark:bg-zinc-900 text-black dark:text-white w-full sm:max-w-sm max-h-[92dvh] overflow-y-auto overscroll-contain p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] border-t sm:border border-zinc-200 dark:border-zinc-800 shadow-2xl relative rounded-t-2xl sm:rounded-lg animate-slide-up-sheet"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="sm:hidden flex justify-center pb-3">
           <span className="w-10 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700" aria-hidden="true" />
         </div>
-        <div className="flex justify-between items-center pb-4 border-b border-zinc-200 dark:border-zinc-800">
-          <div className="flex items-center gap-1.5 text-xs font-mono uppercase font-bold tracking-wider text-emerald-700 dark:text-emerald-400">
-            <ShieldCheck className="w-4 h-4" /> Counter Handover Verification
+        <div className="flex justify-between items-center gap-2 pb-4 border-b border-zinc-200 dark:border-zinc-800">
+          <div className="flex items-center gap-1.5 text-xs font-mono uppercase font-bold tracking-wider text-emerald-700 dark:text-emerald-400 min-w-0">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span className="truncate">Counter Handover</span>
           </div>
-          <button onClick={onClose} className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white">
+          <button type="button" onClick={onClose} aria-label="Close verification modal" className="min-w-[44px] min-h-[44px] flex items-center justify-center text-zinc-500 hover:text-black dark:text-zinc-400 dark:hover:text-white shrink-0">
             <X className="w-5 h-5" />
           </button>
         </div>

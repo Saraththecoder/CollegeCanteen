@@ -59,50 +59,51 @@ export const UPIPayment: React.FC<UPIPaymentProps> = ({ amount, onSuccess, onCan
       {/* Real UPI QR Card */}
       <div className="bg-white dark:bg-zinc-900 text-black dark:text-white p-4 sm:p-8 border border-gray-200 dark:border-zinc-800 shadow-sm transition-colors duration-300">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 sm:pb-6 border-b border-gray-100 dark:border-zinc-800 mb-5 sm:mb-6">
-          <div>
+          <div className="min-w-0">
             <span className="inline-flex items-center text-[10px] font-mono tracking-widest uppercase bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 px-2.5 py-1 rounded-sm mb-1">
-              <ShieldCheck className="w-3 h-3 mr-1" /> Merchant UPI Payment
+              <ShieldCheck className="w-3 h-3 mr-1 shrink-0" /> Merchant UPI Payment
             </span>
-            <h3 className="font-serif font-bold text-xl text-black dark:text-white">Scan & Pay</h3>
+            <h3 className="font-serif font-bold text-lg sm:text-xl text-black dark:text-white">Scan &amp; Pay</h3>
           </div>
-          <div className="text-right">
+          <div className="text-left sm:text-right shrink-0">
             <span className="text-xs uppercase tracking-widest text-gray-500 block">Total Due</span>
-            <span className="text-2xl font-mono font-bold text-black dark:text-white">{formatPrice(amount)}</span>
+            <span className="text-xl sm:text-2xl font-mono font-bold text-black dark:text-white tabular-nums">{formatPrice(amount)}</span>
           </div>
         </div>
 
-        <div className="flex flex-col items-center justify-center space-y-6">
+        <div className="flex flex-col items-center justify-center space-y-5 sm:space-y-6">
           {/* Dynamic UPI QR Code */}
-          <div className="bg-white p-5 border-2 border-dashed border-gray-300 rounded-lg relative shadow-sm">
-            <QRCodeSVG value={upiUrl} size={190} level="M" />
+          <div className="bg-white p-3.5 sm:p-5 border-2 border-dashed border-gray-300 rounded-lg relative shadow-sm max-w-full flex items-center justify-center">
+            <QRCodeSVG value={upiUrl} size={180} level="M" className="max-w-full h-auto" />
           </div>
 
           {/* Quick Pay on Mobile */}
           <div className="w-full space-y-2 md:hidden">
             <a 
               href={upiUrl}
-              className="flex items-center justify-center w-full px-6 py-3.5 bg-black dark:bg-white text-white dark:text-black font-bold uppercase tracking-widest text-xs hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors rounded"
+              className="flex items-center justify-center text-center w-full min-h-[48px] px-4 py-3 bg-black dark:bg-white text-white dark:text-black font-bold uppercase tracking-widest text-xs hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors rounded"
             >
-              <Smartphone className="w-4 h-4 mr-2" /> Open in UPI App (GPay / PhonePe / Paytm)
+              <Smartphone className="w-4 h-4 mr-2 shrink-0" />
+              <span>Open in UPI App</span>
             </a>
           </div>
           
           <div className="text-center w-full space-y-2">
-            <div className="flex items-center justify-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
               <span className="text-xs text-gray-500 uppercase tracking-widest">Payee:</span>
-              <span className="text-xs font-bold text-black dark:text-white uppercase tracking-wider">{UPI_PAYEE_NAME}</span>
+              <span className="text-xs font-bold text-black dark:text-white uppercase tracking-wider break-words">{UPI_PAYEE_NAME}</span>
             </div>
             
-            <div className="flex items-center justify-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
               <span className="text-xs text-gray-500 uppercase tracking-widest">UPI ID:</span>
               <button 
                 type="button"
                 onClick={copyVpa}
-                className="flex items-center gap-2 text-xs font-mono bg-gray-100 dark:bg-black border border-gray-200 dark:border-gray-800 px-3 py-1 rounded hover:bg-gray-200 dark:hover:bg-zinc-900 transition-colors text-black dark:text-gray-300"
+                className="min-h-[40px] flex items-center gap-2 text-xs font-mono bg-gray-100 dark:bg-black border border-gray-200 dark:border-gray-800 px-3 py-1.5 rounded hover:bg-gray-200 dark:hover:bg-zinc-900 transition-colors text-black dark:text-gray-300 max-w-full"
                 title="Click to copy UPI ID"
               >
-                <span>{UPI_VPA}</span>
-                {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3 text-gray-500" />}
+                <span className="break-all text-left">{UPI_VPA}</span>
+                {copied ? <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" /> : <Copy className="w-3.5 h-3.5 text-gray-500 shrink-0" />}
               </button>
             </div>
           </div>
