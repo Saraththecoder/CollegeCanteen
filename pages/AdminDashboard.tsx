@@ -64,6 +64,7 @@ export const AdminDashboard: React.FC = () => {
   const [isCleaningDuplicates, setIsCleaningDuplicates] = useState(false);
   const [cleanupMessage, setCleanupMessage] = useState<string | null>(null);
   const [adminError, setAdminError] = useState<string | null>(null);
+  const [updatingStockId, setUpdatingStockId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmMismatchOrderId, setConfirmMismatchOrderId] = useState<string | null>(null);
   
@@ -107,21 +108,35 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const handleUpdateStock = async (itemId: string, newStock: number | null) => {
+    if (updatingStockId === itemId) return;
+    setUpdatingStockId(itemId);
+    setAdminError(null);
+    const normalizedStock =
+      newStock === null
+        ? null
+        : Math.max(0, Math.min(10000, Math.round(Number(newStock) || 0)));
     try {
-      await updateMenuItemStock(itemId, newStock);
+      await updateMenuItemStock(itemId, normalizedStock);
       setMenuItems(prev => prev.map(item => {
         if (item.id === itemId) {
           return {
             ...item,
-            stockCount: newStock,
-            isAvailable: newStock === null ? true : newStock > 0
+            stockCount: normalizedStock,
+            isAvailable: normalizedStock === null ? true : normalizedStock > 0
           };
         }
         return item;
       }));
-    } catch (err) {
+    } catch (err: any) {
       console.error("Stock update error:", err);
-      setAdminError("Failed to update stock. Please try again.");
+      const code = err?.code ? ` (${err.code})` : '';
+      if (err?.code === 'permission-denied') {
+        setAdminError("Permission denied updating stock. Ensure your account has Admin role and the latest Firestore rules are deployed.");
+      } else {
+        setAdminError(`Failed to update stock${code}: ${err?.message || 'Please try again.'}`);
+      }
+    } finally {
+      setUpdatingStockId(null);
     }
   };
 
@@ -163,8 +178,9 @@ export const AdminDashboard: React.FC = () => {
 
   useEffect(() => {
     if (!isAdmin) return;
+    if (currentView !== 'orders' || activeOrderTab !== 'completed') return;
     loadHistoricalOrders(true);
-  }, [isAdmin, dateRange]);
+  }, [isAdmin, dateRange, currentView, activeOrderTab]);
 
   const loadInventory = async () => {
     setIsInventoryLoading(true);
@@ -636,29 +652,33 @@ export const AdminDashboard: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-1.5">
                         <button
-                          onClick={() => handleUpdateStock(item.id, (item.stockCount || 0) + 5)}
-                          className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] text-xs sm:text-[10px] px-2.5 sm:px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-black dark:text-white rounded border border-zinc-200 dark:border-zinc-700"
+                          onClick={() => handleUpdateStock(item.id, (Number(item.stockCount) || 0) + 5)}
+                          disabled={updatingStockId === item.id}
+                          className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] text-xs sm:text-[10px] px-2.5 sm:px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-50 text-black dark:text-white rounded border border-zinc-200 dark:border-zinc-700"
                           title="Add 5 portions"
                         >
                           +5
                         </button>
                         <button
-                          onClick={() => handleUpdateStock(item.id, (item.stockCount || 0) + 10)}
-                          className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] text-xs sm:text-[10px] px-2.5 sm:px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-black dark:text-white rounded border border-zinc-200 dark:border-zinc-700"
+                          onClick={() => handleUpdateStock(item.id, (Number(item.stockCount) || 0) + 10)}
+                          disabled={updatingStockId === item.id}
+                          className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] text-xs sm:text-[10px] px-2.5 sm:px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-50 text-black dark:text-white rounded border border-zinc-200 dark:border-zinc-700"
                           title="Add 10 portions"
                         >
                           +10
                         </button>
                         <button
                           onClick={() => handleUpdateStock(item.id, 0)}
-                          className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] text-xs sm:text-[10px] px-2.5 sm:px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-red-100 dark:hover:bg-red-950/60 text-black dark:text-white hover:text-red-700 dark:hover:text-red-300 rounded border border-zinc-200 dark:border-zinc-700"
+                          disabled={updatingStockId === item.id}
+                          className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] text-xs sm:text-[10px] px-2.5 sm:px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-red-100 dark:hover:bg-red-950/60 disabled:opacity-50 text-black dark:text-white hover:text-red-700 dark:hover:text-red-300 rounded border border-zinc-200 dark:border-zinc-700"
                           title="Set 0 (Sold out)"
                         >
                           0
                         </button>
                         <button
                           onClick={() => handleUpdateStock(item.id, null)}
-                          className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] text-xs sm:text-[10px] px-2.5 sm:px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-black dark:text-white rounded border border-zinc-200 dark:border-zinc-700"
+                          disabled={updatingStockId === item.id}
+                          className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] text-xs sm:text-[10px] px-2.5 sm:px-2 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-50 text-black dark:text-white rounded border border-zinc-200 dark:border-zinc-700"
                           title="Set to Unlimited"
                         >
                           ∞

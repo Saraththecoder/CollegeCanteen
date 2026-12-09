@@ -216,7 +216,7 @@ export const Login: React.FC = () => {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@aits-tpt.edu.in"
+                placeholder="you@example.com"
                 className="w-full px-4 py-3 bg-gray-50 dark:bg-black border border-gray-300 dark:border-gray-700 focus:border-black dark:focus:border-white text-black dark:text-white outline-none transition-colors disabled:bg-gray-100 dark:disabled:bg-gray-900 disabled:text-gray-500 text-base sm:text-sm"
                 required
               />
@@ -286,7 +286,7 @@ export const Login: React.FC = () => {
             <span className="bg-white dark:bg-black px-4 text-xs text-gray-400 uppercase tracking-widest relative z-10">or</span>
           </div>
 
-          <div className="space-y-3">
+          <div>
             {/* Google OAuth Button */}
             <button
               type="button"
@@ -297,13 +297,6 @@ export const Login: React.FC = () => {
               <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" className="w-4 h-4 bg-white rounded-full p-0.5" />
               {isGoogleLoading ? 'Connecting to Google...' : 'Continue with Google'}
             </button>
-
-
-            <div className="bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-800 p-3 text-center space-y-1">
-              <p className="text-[10px] text-zinc-500 leading-relaxed font-mono">
-                <span className="text-black dark:text-white font-medium">@aits-tpt.edu.in</span> emails verified automatically.
-              </p>
-            </div>
           </div>
         </div>
       </div>

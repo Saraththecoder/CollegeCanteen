@@ -5,8 +5,15 @@ import { QRCodeSVG } from 'qrcode.react';
 import { APP_NAME } from '../constants';
 import { soundService } from '../utils/sound';
 import { downloadReceiptSlipImage } from '../utils/receiptImage';
-import thermalPrinterImg from '../src/assets/images/thermal_printer_unit_1796733936629.jpg';
+import thermalPrinterImg from '../src/assets/images/thermal_printer_unit.webp';
 import { X, Printer, RotateCcw, Download, Check, Loader2, Volume2, VolumeX } from 'lucide-react';
+
+// Eagerly preload the compressed printer visual so opening any receipt feels instant
+if (typeof window !== 'undefined') {
+  const preload = new Image();
+  preload.decoding = 'async';
+  preload.src = thermalPrinterImg;
+}
 
 interface Props {
   order: Order | null;
@@ -14,23 +21,18 @@ interface Props {
   autoPlayPrint?: boolean;
 }
 
-const PRE_ROLL_MS = 320;
-const FEED_DURATION_MS = 2600;
-const FEED_STEPS = 20;
-
-function easeOutCubic(t: number): number {
-  return 1 - Math.pow(1 - t, 3);
-}
+const PRE_ROLL_MS = 160;
+const FEED_DURATION_MS = 1850;
+const FEED_STEPS = 18;
 
 export const OrderReceiptModal: React.FC<Props> = ({
   order,
   onClose,
   autoPlayPrint = true,
 }) => {
-  const [dispenseProgress, setDispenseProgress] = useState(autoPlayPrint ? 0 : 1);
   const [isPrinting, setIsPrinting] = useState(false);
   const [isCut, setIsCut] = useState(!autoPlayPrint);
-  const [paperHeight, setPaperHeight] = useState(600);
+  const [isPrinterImgReady, setIsPrinterImgReady] = useState(false);
   const [isSavingImage, setIsSavingImage] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [soundOn, setSoundOn] = useState(() => soundService.isEnabled());
@@ -39,11 +41,14 @@ export const OrderReceiptModal: React.FC<Props> = ({
     return soundService.subscribe(setSoundOn);
   }, []);
 
+  const printerImgRef = useRef<HTMLImageElement | null>(null);
   const paperInnerRef = useRef<HTMLDivElement | null>(null);
   const qrContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const cutTimerRef = useRef<number | null>(null);
+  const imgWaitTimerRef = useRef<number | null>(null);
+  const hasPlayedInitialRef = useRef<string | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -56,35 +61,28 @@ export const OrderReceiptModal: React.FC<Props> = ({
       window.clearTimeout(cutTimerRef.current);
       cutTimerRef.current = null;
     }
+    if (imgWaitTimerRef.current !== null) {
+      window.clearTimeout(imgWaitTimerRef.current);
+      imgWaitTimerRef.current = null;
+    }
     soundService.stopThermalPrintSound();
   };
 
-  useLayoutEffect(() => {
-    const el = paperInnerRef.current;
-    if (!el) return;
-
-    const measure = () => {
-      const h = el.scrollHeight;
-      if (h > 0) setPaperHeight(h);
-    };
-    measure();
-
-    if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(measure);
-      observer.observe(el);
-      return () => observer.disconnect();
-    }
-  }, [order?.id]);
+  const setPaperPositionPercent = (progress: number) => {
+    if (!paperInnerRef.current) return;
+    const clamped = Math.min(1, Math.max(0, progress));
+    const translateY = -(1 - clamped) * 100;
+    paperInnerRef.current.style.transform = `translate3d(0, ${translateY.toFixed(3)}%, 0)`;
+  };
 
   const startDispenseAnimation = (playAudio: boolean) => {
     stopAnimations();
 
-    // Keep the printer unit anchored at the top so the user watches the slot feed paper out
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
 
-    setDispenseProgress(0);
     setIsCut(false);
     setIsPrinting(true);
+    setPaperPositionPercent(0);
 
     if (playAudio && soundService.isEnabled()) {
       void soundService.playThermalPrintSound(PRE_ROLL_MS, FEED_DURATION_MS, FEED_STEPS);
@@ -96,7 +94,6 @@ export const OrderReceiptModal: React.FC<Props> = ({
       const elapsed = now - startTime;
 
       if (elapsed < PRE_ROLL_MS) {
-        setDispenseProgress(0);
         rafRef.current = window.requestAnimationFrame(tick);
         return;
       }
@@ -104,46 +101,70 @@ export const OrderReceiptModal: React.FC<Props> = ({
       const feedElapsed = elapsed - PRE_ROLL_MS;
       const raw = Math.min(1, feedElapsed / FEED_DURATION_MS);
 
-      // 20 crisp stepper-motor line-feed ticks
-      const exactStep = raw * FEED_STEPS;
-      const stepIndex = Math.floor(exactStep);
-      const subStep = exactStep - stepIndex;
-      const stepAdvance = subStep <= 0.52 ? easeOutCubic(subStep / 0.52) : 1;
-      const stepped = Math.min(1, (stepIndex + stepAdvance) / FEED_STEPS);
+      // Continuous smooth feed with subtle mechanical stepper cadence (never stalls)
+      const baseProgress = 1 - Math.pow(1 - raw, 1.35);
+      const stepperRipple = Math.sin(raw * FEED_STEPS * Math.PI * 2) * (0.004 * (1 - raw));
+      const progress = Math.min(1, Math.max(0, baseProgress + stepperRipple));
 
-      setDispenseProgress(stepped);
+      setPaperPositionPercent(progress);
 
       if (raw < 1) {
         rafRef.current = window.requestAnimationFrame(tick);
       } else {
-        setDispenseProgress(1);
+        setPaperPositionPercent(1);
         setIsPrinting(false);
         cutTimerRef.current = window.setTimeout(() => {
           setIsCut(true);
-        }, 80);
+        }, 65);
       }
     };
 
     rafRef.current = window.requestAnimationFrame(tick);
   };
 
+  // Detect cached printer image immediately when modal mounts
+  useEffect(() => {
+    if (!order) {
+      setIsPrinterImgReady(false);
+      return;
+    }
+    const imgEl = printerImgRef.current;
+    if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+      setIsPrinterImgReady(true);
+    } else {
+      setIsPrinterImgReady(false);
+      // Fallback timer so animation never stays blocked even if image decode takes longer
+      imgWaitTimerRef.current = window.setTimeout(() => {
+        setIsPrinterImgReady(true);
+      }, 900);
+    }
+    return () => {
+      if (imgWaitTimerRef.current !== null) {
+        window.clearTimeout(imgWaitTimerRef.current);
+        imgWaitTimerRef.current = null;
+      }
+    };
+  }, [order?.id]);
+
+  // Modal lifecycle & keyboard escape
   useEffect(() => {
     if (!order) {
       stopAnimations();
-      setDispenseProgress(0);
+      hasPlayedInitialRef.current = null;
       setIsPrinting(false);
       setIsCut(false);
       return;
     }
 
     setSavedSuccess(false);
-    if (autoPlayPrint) {
-      startDispenseAnimation(true);
-    } else {
+    hasPlayedInitialRef.current = null;
+
+    if (!autoPlayPrint) {
       stopAnimations();
-      setDispenseProgress(1);
       setIsPrinting(false);
       setIsCut(true);
+    } else {
+      setIsCut(false);
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -158,6 +179,27 @@ export const OrderReceiptModal: React.FC<Props> = ({
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [order?.id, autoPlayPrint]);
+
+  // Keep non-animating paper positions synced cleanly without interfering with live rAF frames
+  useLayoutEffect(() => {
+    const el = paperInnerRef.current;
+    if (!el || isPrinting) return;
+    if (isCut) {
+      el.style.transform = 'translate3d(0, 10px, 0)';
+    } else if (autoPlayPrint) {
+      el.style.transform = 'translate3d(0, -100%, 0)';
+    } else {
+      el.style.transform = 'translate3d(0, 0, 0)';
+    }
+  }, [order?.id, autoPlayPrint, isPrinting, isCut]);
+
+  // Kick off printing only once the printer image is visible (prevents paper printing over blank space)
+  useEffect(() => {
+    if (!order || !autoPlayPrint || !isPrinterImgReady) return;
+    if (hasPlayedInitialRef.current === order.id) return;
+    hasPlayedInitialRef.current = order.id;
+    startDispenseAnimation(true);
+  }, [order?.id, autoPlayPrint, isPrinterImgReady]);
 
   if (!order) return null;
 
@@ -196,9 +238,6 @@ export const OrderReceiptModal: React.FC<Props> = ({
       ? 'Razorpay Online'
       : order.paymentMethod || 'UPI QR';
 
-  const revealedHeightPx = Math.round(dispenseProgress * paperHeight);
-  const paperTranslateYPx = Math.round(-(1 - dispenseProgress) * paperHeight);
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/85 backdrop-blur-md p-0 sm:p-4 print:static print:inset-auto print:block print:bg-white print:p-0 print:backdrop-blur-none"
@@ -225,7 +264,7 @@ export const OrderReceiptModal: React.FC<Props> = ({
               className="min-h-[44px] inline-flex items-center justify-center gap-1.5 text-[11px] sm:text-xs font-mono uppercase tracking-wider bg-zinc-900 text-zinc-100 border border-zinc-700 px-3 py-2 rounded-md hover:border-zinc-500 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0"
             >
               <RotateCcw className={`w-3.5 h-3.5 shrink-0 ${isPrinting ? 'animate-spin' : ''}`} />
-              <span>{isPrinting ? 'Re-Print' : 'Replay'}</span>
+              <span>{isPrinting ? 'Printing' : 'Replay'}</span>
             </button>
 
             <button
@@ -296,18 +335,29 @@ export const OrderReceiptModal: React.FC<Props> = ({
                 isPrinting ? 'animate-printer-rumble print:animate-none' : ''
               }`}
             >
-              {/* LAYER 1 (z-0): Full Matte-Black Thermal Printer Unit Backdrop (with lower bezel + teeth behind paper) */}
+              {/* LAYER 1 (z-0): Full Matte-Black Thermal Printer Unit Backdrop */}
               <div
-                className="relative z-0 w-full h-0 pb-[91.5%] overflow-hidden pointer-events-none select-none rounded-t-xl print:hidden"
+                className="relative z-0 w-full h-0 pb-[91.5%] overflow-hidden pointer-events-none select-none rounded-t-xl bg-[#0b0b0c] print:hidden"
                 aria-hidden="true"
               >
                 <img
+                  ref={printerImgRef}
                   src={thermalPrinterImg}
                   alt=""
-                  className="absolute left-1/2 top-0 w-[196%] max-w-none aspect-[16/9] object-cover"
+                  loading="eager"
+                  decoding="sync"
+                  onLoad={() => setIsPrinterImgReady(true)}
+                  onError={() => setIsPrinterImgReady(true)}
+                  className={`absolute left-1/2 top-0 w-[196%] max-w-none aspect-[16/9] object-cover transition-opacity duration-150 ${
+                    isPrinterImgReady ? 'opacity-100' : 'opacity-0'
+                  }`}
                   style={{ transform: 'translate(-50%, -8%)' }}
                 />
-                {/* Soft dark studio fade along printer feet */}
+                {!isPrinterImgReady && (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <Loader2 className="w-5 h-5 text-zinc-500 animate-spin" />
+                  </div>
+                )}
                 <div className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#050505] via-[#050505]/75 to-transparent" />
               </div>
 
@@ -319,10 +369,13 @@ export const OrderReceiptModal: React.FC<Props> = ({
                 <img
                   src={thermalPrinterImg}
                   alt=""
-                  className="absolute left-1/2 top-0 w-[196%] max-w-none aspect-[16/9] object-cover"
+                  loading="eager"
+                  decoding="sync"
+                  className={`absolute left-1/2 top-0 w-[196%] max-w-none aspect-[16/9] object-cover transition-opacity duration-150 ${
+                    isPrinterImgReady ? 'opacity-100' : 'opacity-0'
+                  }`}
                   style={{ transform: 'translate(-50%, -8%)' }}
                 />
-                {/* Recessed thermal head glow & deep slot shadow inside paper mouth */}
                 <div
                   className={`absolute inset-x-[17%] bottom-0 h-3 transition-opacity duration-150 ${
                     isPrinting
@@ -353,23 +406,13 @@ export const OrderReceiptModal: React.FC<Props> = ({
                 />
               </div>
 
-              {/* LAYER 2 (z-10): Mechanically Extruded Thermal Paper Receipt */}
-              <div
-                className="relative z-10 w-[66%] mx-auto -mt-[28%] overflow-hidden print:!h-auto print:w-full print:mt-0 print:overflow-visible"
-                style={{
-                  height: dispenseProgress >= 1 ? 'auto' : `${revealedHeightPx}px`,
-                }}
-              >
+              {/* LAYER 2 (z-10): GPU-Composited Thermal Paper Receipt (zero layout reflow during print) */}
+              <div className="relative z-10 w-[66%] mx-auto -mt-[28%] overflow-hidden print:!h-auto print:w-full print:mt-0 print:overflow-visible">
                 <div
                   ref={paperInnerRef}
-                  className="print:!transform-none print:!pt-0 transition-[padding] duration-200 ease-out"
-                  style={{
-                    paddingTop: isCut ? '10px' : '0px',
-                    transform:
-                      dispenseProgress >= 1
-                        ? 'none'
-                        : `translate3d(0, ${paperTranslateYPx}px, 0)`,
-                  }}
+                  className={`will-change-transform pb-3 print:pb-0 print:!transform-none ${
+                    isCut ? 'transition-transform duration-200 ease-out' : ''
+                  }`}
                 >
                   {/* Serrated top cut edge revealed right after the cutter snaps */}
                   <div

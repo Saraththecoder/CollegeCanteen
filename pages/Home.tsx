@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { MenuItem, ProductCategory } from '../types';
-import { getMenuItems, AITS_CANTEEN_DEFAULT_ITEMS, getUserFavorites } from '../services/firestoreService';
+import { getMenuItems, AITS_CANTEEN_DEFAULT_ITEMS, getUserFavorites, getCachedMenuItemsSync } from '../services/firestoreService';
 import { MenuItemCard } from '../components/MenuItemCard';
 import { DishQuickViewModal } from '../components/DishQuickViewModal';
 import { Search, Heart, Leaf, Clock, X } from 'lucide-react';
@@ -9,8 +9,9 @@ import { soundService } from '../utils/sound';
 
 export const Home: React.FC = () => {
   const { user } = useAuth();
-  const [items, setItems] = useState<MenuItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCached = getCachedMenuItemsSync();
+  const [items, setItems] = useState<MenuItem[]>(initialCached || []);
+  const [loading, setLoading] = useState(!initialCached);
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   
@@ -25,7 +26,9 @@ export const Home: React.FC = () => {
   const isInitialized = useRef(false);
 
   const fetchMenu = async (forceRefresh = false) => {
-    setLoading(true);
+    if (forceRefresh || items.length === 0) {
+      setLoading(true);
+    }
     try {
       const data = await getMenuItems(forceRefresh);
       setItems(data && data.length > 0 ? data : AITS_CANTEEN_DEFAULT_ITEMS);

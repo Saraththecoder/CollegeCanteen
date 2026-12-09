@@ -11,7 +11,7 @@ import {
 import { auth, googleProvider, db } from '../firebase';
 import { ROUTES } from '../constants';
 import { UserProfile, UserRole } from '../types';
-import { doc, getDoc, setDoc, Timestamp, onSnapshot } from 'firebase/firestore';
+import { doc, setDoc, Timestamp, onSnapshot } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
 
 // --- Simple Router Implementation (Replaces react-router-dom) ---
@@ -153,64 +153,59 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     let unsubscribeUserDoc: (() => void) | null = null;
 
-    const unsubscribeAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+    const unsubscribeAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      if (unsubscribeUserDoc) {
+        unsubscribeUserDoc();
+        unsubscribeUserDoc = null;
+      }
+
       if (firebaseUser) {
-        try {
-          const userRef = doc(db, 'users', firebaseUser.uid);
-          const userSnap = await getDoc(userRef);
-          
-          let role = UserRole.USER;
-          if (userSnap.exists() && userSnap.data().role) {
-            role = userSnap.data().role;
-          }
+        const userRef = doc(db, 'users', firebaseUser.uid);
+        let didAttemptCreate = false;
 
-          const verified = userSnap.exists() && userSnap.data().verified !== undefined 
-            ? userSnap.data().verified 
-            : true;
-
-          const existingData = userSnap.exists() ? userSnap.data() : undefined;
-
-          // Define profile data without undefined fields (Firestore rejects undefined values)
-          const profile: UserProfile = {
-            uid: firebaseUser.uid,
-            email: firebaseUser.email || '',
-            displayName:
-              (existingData?.displayName && String(existingData.displayName).trim()) ||
-              firebaseUser.displayName?.trim() ||
-              firebaseUser.email?.split('@')[0] ||
-              'Student',
-            role,
-            verified,
-            ...(existingData?.phone ? { phone: String(existingData.phone) } : {}),
-            createdAt: existingData?.createdAt || Timestamp.now(),
-          };
-
-          // If new user (or just created via Auth), ensure doc exists
-          if (!userSnap.exists()) {
-            await setDoc(userRef, profile);
-          } else {
-            setUser(profile);
-          }
-
-          // Listen for real-time updates to the user profile (e.g., admin verification)
-          unsubscribeUserDoc = onSnapshot(userRef, (docSnap) => {
+        unsubscribeUserDoc = onSnapshot(
+          userRef,
+          (docSnap) => {
             if (docSnap.exists()) {
               setUser(docSnap.data() as UserProfile);
+              setError(null);
+              setLoading(false);
+              return;
             }
-          });
 
-          setError(null);
-        } catch (err: any) {
-          console.error("Error syncing user profile:", err);
-        }
+            const profile: UserProfile = {
+              uid: firebaseUser.uid,
+              email: firebaseUser.email || '',
+              displayName:
+                firebaseUser.displayName?.trim() ||
+                firebaseUser.email?.split('@')[0] ||
+                'Student',
+              role: UserRole.USER,
+              verified: true,
+              createdAt: Timestamp.now(),
+            };
+
+            if (!didAttemptCreate) {
+              didAttemptCreate = true;
+              setDoc(userRef, profile).catch((err) => {
+                console.error("Error creating user profile:", err);
+                setUser(profile);
+                setLoading(false);
+              });
+            } else {
+              setUser(profile);
+              setLoading(false);
+            }
+          },
+          (err) => {
+            console.error("Error syncing user profile:", err);
+            setLoading(false);
+          }
+        );
       } else {
         setUser(null);
-        if (unsubscribeUserDoc) {
-          unsubscribeUserDoc();
-          unsubscribeUserDoc = null;
-        }
+        setLoading(false);
       }
-      setLoading(false);
     });
 
     return () => {
@@ -320,7 +315,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   return (
     <AuthContext.Provider value={{ user, loading, signInWithGoogle, loginWithEmail, signupWithEmail, resetPassword, logout, isAdmin, error }}>
-      {!loading && children}
+      {children}
     </AuthContext.Provider>
   );
 };

@@ -86,11 +86,70 @@ export const updateStoreStatus = async (isOpen: boolean) => {
 let cachedMenuItems: MenuItem[] | null = null;
 let lastMenuFetchTime: number = 0;
 const MENU_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const MENU_SESSION_CACHE_KEY = 'aits_menu_cache_v1';
+const MENU_SESSION_TTL_MS = 2 * 60 * 1000; // 2 minutes
+
+function writeMenuSessionCache(items: MenuItem[]) {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(
+        MENU_SESSION_CACHE_KEY,
+        JSON.stringify({ timestamp: Date.now(), items })
+      );
+    }
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+export function getCachedMenuItemsSync(): MenuItem[] | null {
+  const now = Date.now();
+  if (cachedMenuItems && now - lastMenuFetchTime < MENU_CACHE_TTL_MS) {
+    return cachedMenuItems;
+  }
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const raw = sessionStorage.getItem(MENU_SESSION_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { timestamp?: number; items?: MenuItem[] };
+        if (
+          parsed &&
+          typeof parsed.timestamp === 'number' &&
+          now - parsed.timestamp < MENU_SESSION_TTL_MS &&
+          Array.isArray(parsed.items) &&
+          parsed.items.length > 0
+        ) {
+          cachedMenuItems = parsed.items;
+          lastMenuFetchTime = parsed.timestamp;
+          return parsed.items;
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupted cache
+  }
+  return null;
+}
+
+export function invalidateMenuCache() {
+  cachedMenuItems = null;
+  lastMenuFetchTime = 0;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(MENU_SESSION_CACHE_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
 
 export const getMenuItems = async (forceRefresh = false): Promise<MenuItem[]> => {
   const now = Date.now();
-  if (!forceRefresh && cachedMenuItems && (now - lastMenuFetchTime) < MENU_CACHE_TTL_MS) {
-    return cachedMenuItems;
+  if (!forceRefresh) {
+    const fastCached = getCachedMenuItemsSync();
+    if (fastCached) {
+      return fastCached;
+    }
   }
 
   try {
@@ -117,6 +176,7 @@ export const getMenuItems = async (forceRefresh = false): Promise<MenuItem[]> =>
 
       cachedMenuItems = deduplicated;
       lastMenuFetchTime = now;
+      writeMenuSessionCache(deduplicated);
       return deduplicated;
     }
     
@@ -139,15 +199,19 @@ export const getAllMenuItemsAdmin = async (): Promise<MenuItem[]> => {
 };
 
 export const addMenuItem = async (item: Omit<MenuItem, 'id'>) => {
-  return addDoc(collection(db, 'menuItems'), item);
+  const res = await addDoc(collection(db, 'menuItems'), item);
+  invalidateMenuCache();
+  return res;
 };
 
 export const updateMenuItem = async (id: string, data: Partial<MenuItem>) => {
-  return updateDoc(doc(db, 'menuItems', id), data);
+  await updateDoc(doc(db, 'menuItems', id), data);
+  invalidateMenuCache();
 };
 
 export const deleteMenuItem = async (id: string) => {
-  return deleteDoc(doc(db, 'menuItems', id));
+  await deleteDoc(doc(db, 'menuItems', id));
+  invalidateMenuCache();
 };
 
 // --- FAVORITES ---
@@ -501,8 +565,7 @@ export const createOrder = async (
       customerMobile,
       cookingNote
     );
-    cachedMenuItems = null;
-    lastMenuFetchTime = 0;
+    invalidateMenuCache();
     return orderId;
   }
 
@@ -511,8 +574,7 @@ export const createOrder = async (
   }
 
   // Invalidate local menu cache so updated stock counts reflect immediately
-  cachedMenuItems = null;
-  lastMenuFetchTime = 0;
+  invalidateMenuCache();
 
   return payload.orderId;
 };
@@ -562,8 +624,7 @@ export const cancelUserOrder = async (
     throw new Error(payload.error || 'Unable to cancel order.');
   }
 
-  cachedMenuItems = null;
-  lastMenuFetchTime = 0;
+  invalidateMenuCache();
 
   return {
     cancelled: true,
@@ -773,8 +834,7 @@ export const cancelOrderWithReason = async (
     }
   });
 
-  cachedMenuItems = null;
-  lastMenuFetchTime = 0;
+  invalidateMenuCache();
 };
 
 export const verifyPickupCodeAndComplete = async (
@@ -807,10 +867,54 @@ export const verifyPickupCodeAndComplete = async (
 };
 
 export const updateMenuItemStock = async (itemId: string, stockCount: number | null) => {
-  return updateDoc(doc(db, 'menuItems', itemId), {
-    stockCount,
-    isAvailable: stockCount === null ? true : stockCount > 0
-  });
+  const safeStock =
+    stockCount === null
+      ? null
+      : Math.max(0, Math.min(10000, Math.round(Number(stockCount) || 0)));
+  const isAvailable = safeStock === null ? true : safeStock > 0;
+  const itemRef = doc(db, 'menuItems', itemId);
+
+  try {
+    await updateDoc(itemRef, {
+      stockCount: safeStock,
+      isAvailable,
+    });
+    invalidateMenuCache();
+  } catch (err) {
+    // Fallback for missing docs or legacy documents with extra/invalid fields rejected by rules
+    const snap = await getDoc(itemRef).catch(() => null);
+    const defaultItem = AITS_CANTEEN_DEFAULT_ITEMS.find((d) => d.id === itemId);
+    const raw = (snap && snap.exists() ? snap.data() : defaultItem) as Partial<MenuItem> | undefined;
+
+    if (!raw) {
+      throw err;
+    }
+
+    const validCategories = ['breakfast', 'lunch', 'snacks', 'beverages'];
+    const rawCat = String(raw.category || 'snacks').toLowerCase().trim();
+    const category = (validCategories.includes(rawCat) ? rawCat : 'snacks') as ProductCategory;
+    const numericPrice = Number(raw.price);
+    const numericPrep = Number(raw.preparationTime);
+
+    const sanitizedPayload = {
+      name: String(raw.name || 'Canteen Item').trim().slice(0, 120) || 'Canteen Item',
+      description: String(raw.description || '').trim().slice(0, 500),
+      price: Number.isFinite(numericPrice) && numericPrice > 0 && numericPrice < 10000 ? numericPrice : 40,
+      category,
+      imageUrl: String(raw.imageUrl || '').trim().slice(0, 500),
+      preparationTime:
+        Number.isFinite(numericPrep) && numericPrep >= 0 && numericPrep <= 240
+          ? Math.round(numericPrep)
+          : 10,
+      isAvailable,
+      isVegetarian: typeof raw.isVegetarian === 'boolean' ? raw.isVegetarian : true,
+      isSpicy: typeof raw.isSpicy === 'boolean' ? raw.isSpicy : false,
+      stockCount: safeStock,
+    };
+
+    await setDoc(itemRef, sanitizedPayload);
+    invalidateMenuCache();
+  }
 };
 
 export const cleanupDuplicateMenuItems = async (): Promise<{ deletedCount: number; remainingCount: number }> => {
@@ -837,8 +941,7 @@ export const cleanupDuplicateMenuItems = async (): Promise<{ deletedCount: numbe
     }
 
     // Invalidate cache
-    cachedMenuItems = null;
-    lastMenuFetchTime = 0;
+    invalidateMenuCache();
 
     return { deletedCount, remainingCount: seenNames.size };
   } catch (error) {
@@ -853,8 +956,7 @@ export const seedMenu = async () => {
       const { id, ...itemData } = item;
       await addDoc(collection(db, 'menuItems'), itemData);
     }
-    cachedMenuItems = null;
-    lastMenuFetchTime = 0;
+    invalidateMenuCache();
   } catch (e) {
     console.warn("Seeding menu failed:", e);
     throw e;

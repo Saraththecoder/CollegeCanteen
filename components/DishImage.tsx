@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { UtensilsCrossed } from 'lucide-react';
 
 interface DishImageProps {
@@ -26,9 +26,13 @@ export const DishImage: React.FC<DishImageProps> = ({
   fallbackClassName = '',
 }) => {
   const [hasError, setHasError] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     setHasError(false);
+    const el = imgRef.current;
+    setLoaded(Boolean(el && el.complete && el.naturalWidth > 0));
   }, [src]);
 
   const validUrl = isSafeImageUrl(src) ? src.trim() : null;
@@ -57,12 +61,14 @@ export const DishImage: React.FC<DishImageProps> = ({
 
   return (
     <img
+      ref={imgRef}
       src={validUrl}
       alt={alt}
       referrerPolicy="no-referrer"
-      loading="lazy"
+      decoding="async"
+      onLoad={() => setLoaded(true)}
       onError={() => setHasError(true)}
-      className={className}
+      className={`${className} transition-opacity duration-200 ${loaded ? 'opacity-100' : 'opacity-0'}`}
     />
   );
 };

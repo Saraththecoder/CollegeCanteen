@@ -23,7 +23,7 @@ export const AITS_DEFAULT_MENU_DATA: DefaultMenuItemData[] = [
     isAvailable: true,
     isVegetarian: true,
     isSpicy: false,
-    imageUrl: 'https://images.unsplash.com/photo-1589301760014-d929f3979dbc?auto=format&fit=crop&w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1589301760014-d929f3979dbc?auto=format&fit=crop&w=480&q=75',
     stockCount: 100
   },
   {
@@ -36,7 +36,7 @@ export const AITS_DEFAULT_MENU_DATA: DefaultMenuItemData[] = [
     isAvailable: true,
     isVegetarian: true,
     isSpicy: false,
-    imageUrl: 'https://images.unsplash.com/photo-1589301760014-d929f3979dbc?auto=format&fit=crop&w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1589301760014-d929f3979dbc?auto=format&fit=crop&w=480&q=75',
     stockCount: 150
   },
   {
@@ -49,7 +49,7 @@ export const AITS_DEFAULT_MENU_DATA: DefaultMenuItemData[] = [
     isAvailable: true,
     isVegetarian: true,
     isSpicy: false,
-    imageUrl: 'https://images.unsplash.com/photo-1626777552726-4a6b54c97e46?auto=format&fit=crop&w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1626777552726-4a6b54c97e46?auto=format&fit=crop&w=480&q=75',
     stockCount: 80
   },
   {
@@ -62,7 +62,7 @@ export const AITS_DEFAULT_MENU_DATA: DefaultMenuItemData[] = [
     isAvailable: true,
     isVegetarian: false,
     isSpicy: true,
-    imageUrl: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=480&q=75',
     stockCount: 60
   },
   {
@@ -75,7 +75,7 @@ export const AITS_DEFAULT_MENU_DATA: DefaultMenuItemData[] = [
     isAvailable: true,
     isVegetarian: false,
     isSpicy: true,
-    imageUrl: 'https://images.unsplash.com/photo-1589302168068-964664d93dc0?auto=format&fit=crop&w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1589302168068-964664d93dc0?auto=format&fit=crop&w=480&q=75',
     stockCount: 50
   },
   {
@@ -88,7 +88,7 @@ export const AITS_DEFAULT_MENU_DATA: DefaultMenuItemData[] = [
     isAvailable: true,
     isVegetarian: true,
     isSpicy: true,
-    imageUrl: 'https://images.unsplash.com/photo-1603133872878-684f208fb84b?auto=format&fit=crop&w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1603133872878-684f208fb84b?auto=format&fit=crop&w=480&q=75',
     stockCount: 70
   },
   {
@@ -101,7 +101,7 @@ export const AITS_DEFAULT_MENU_DATA: DefaultMenuItemData[] = [
     isAvailable: true,
     isVegetarian: true,
     isSpicy: false,
-    imageUrl: 'https://images.unsplash.com/photo-1610057099443-fde8c4d50f91?auto=format&fit=crop&w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1610057099443-fde8c4d50f91?auto=format&fit=crop&w=480&q=75',
     stockCount: 90
   },
   {
@@ -114,7 +114,7 @@ export const AITS_DEFAULT_MENU_DATA: DefaultMenuItemData[] = [
     isAvailable: true,
     isVegetarian: true,
     isSpicy: true,
-    imageUrl: 'https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=480&q=75',
     stockCount: 120
   },
   {
@@ -127,7 +127,7 @@ export const AITS_DEFAULT_MENU_DATA: DefaultMenuItemData[] = [
     isAvailable: true,
     isVegetarian: true,
     isSpicy: false,
-    imageUrl: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=480&q=75',
     stockCount: 200
   },
   {
@@ -140,7 +140,7 @@ export const AITS_DEFAULT_MENU_DATA: DefaultMenuItemData[] = [
     isAvailable: true,
     isVegetarian: true,
     isSpicy: false,
-    imageUrl: 'https://images.unsplash.com/photo-1576092768241-dec231879fc3?auto=format&fit=crop&w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1576092768241-dec231879fc3?auto=format&fit=crop&w=480&q=75',
     stockCount: 250
   },
   {
@@ -153,7 +153,7 @@ export const AITS_DEFAULT_MENU_DATA: DefaultMenuItemData[] = [
     isAvailable: true,
     isVegetarian: true,
     isSpicy: false,
-    imageUrl: 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=800&q=80',
+    imageUrl: 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=480&q=75',
     stockCount: 100
   }
 ];

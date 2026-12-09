@@ -181,14 +181,13 @@ service cloud.firestore {
       allow list: if true;
       allow create: if isAdmin() && isValidId(itemId) && isValidMenuItemPayload(incoming());
       allow delete: if isAdmin() && isValidId(itemId);
-      allow update: if isValidId(itemId) &&
-                       isValidMenuItemPayload(incoming()) && (
-                         isAdmin() || (
-                           isAuthenticated() &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['stockCount', 'isAvailable']) &&
-                           (incoming().stockCount == null || (incoming().stockCount is int && incoming().stockCount >= 0))
-                         )
-                       );
+      allow update: if isValidId(itemId) && (
+                       (isAdmin() && isValidMenuItemPayload(incoming())) ||
+                       (isAuthenticated() &&
+                        incoming().diff(existing()).affectedKeys().hasOnly(['stockCount', 'isAvailable']) &&
+                        incoming().isAvailable is bool &&
+                        (incoming().stockCount == null || (incoming().stockCount is int && incoming().stockCount >= 0 && incoming().stockCount <= 10000)))
+                     );
     }
 
     // ==========================================
